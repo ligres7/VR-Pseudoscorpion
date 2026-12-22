@@ -194,7 +194,7 @@ const modelGroup = new THREE.Group();     // modelo normalizado (tamanho e centr
 pivot.add(modelGroup);
 
 /* ------------------------- estado ------------------------- */
-let step = 0, free = false, walkOn = false, animOn = true, numbers = true, hoverBtn = null, grabbed = false;
+let step = 0, free = false, walkOn = false, animOn = true, infoOpen = false, hoverBtn = null, grabbed = false;
 let mixer = null, acts = null, animMode = 'rest', ready = false;
 let viewTarget = {rot: [35, -30, 0], off: [0, 0, 0], sc: 1}, viewUntil = 0;
 const hotspots = [];
@@ -249,14 +249,28 @@ function drawPanel(){
   drawRich(s.p, 36, yS + 52, 952, 34, 26, '#efe6dc', false);
 
   buttons = [];
-  if (free) {
-    for (let i = 0; i < 4; i++) addBtn('view' + i, VIEW_NAMES[i], 36 + i * 138, 690, 134, 64, {});
-    addBtn('num', numbers ? 'Ocultar números' : 'Mostrar números', 596, 690, 128, 64, {on: numbers});
-    addBtn('anim', animOn && !walkOn ? 'Animação: ligada' : 'Animação: desligada', 732, 690, 128, 64, {on: animOn && !walkOn});
-    if (acts && acts.wloop) addBtn('walk', walkOn ? 'Marcha: ligada' : 'Marcha: desligada', 868, 690, 120, 64, {on: walkOn});
+  if (infoOpen) {                                         // popup com a informação dos pontos de interesse (em vez dos números no modelo)
+    ctx.fillStyle = '#14100c'; rr(20, 118, 984, 650, 18); ctx.fill();
+    ctx.strokeStyle = '#a86a37'; ctx.lineWidth = 3; rr(20, 118, 984, 650, 18); ctx.stroke();
+    ctx.fillStyle = '#efe6dc'; ctx.textBaseline = 'top'; ctx.font = '700 36px ' + FONT; ctx.fillText('Pontos de interesse', 48, 142);
+    let yy = 214;
+    HOTSPOTS.forEach(h => {
+      ctx.fillStyle = '#a86a37'; ctx.beginPath(); ctx.arc(72, yy + 22, 24, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = '700 24px ' + FONT; ctx.textAlign = 'center'; ctx.fillText(h.n, 72, yy + 9); ctx.textAlign = 'left';
+      ctx.fillStyle = '#efe6dc'; ctx.font = '700 30px ' + FONT; ctx.fillText(h.t, 116, yy);
+      yy = drawRich(h.d, 116, yy + 44, 860, 34, 26, '#c9bbab', false) + 34;
+    });
+    addBtn('closeinfo', 'Fechar', 640, 782, 348, 80, {primary: true});
+  } else {
+    if (free) for (let i = 0; i < 4; i++) addBtn('view' + i, VIEW_NAMES[i], 36 + i * 138, 690, 134, 64, {});
+    addBtn('info', 'Informação', 596, 690, 128, 64, {});
+    if (free) {
+      addBtn('anim', animOn && !walkOn ? 'Animação: ligada' : 'Animação: desligada', 732, 690, 128, 64, {on: animOn && !walkOn});
+      if (acts && acts.wloop) addBtn('walk', walkOn ? 'Marcha: ligada' : 'Marcha: desligada', 868, 690, 120, 64, {on: walkOn});
+    }
+    addBtn('prev', '‹ Anterior', 36, 782, 250, 80, {enabled: step > 0});
+    addBtn('next', (last && !free) ? 'Explorar livremente' : 'Seguinte ›', 640, 782, 348, 80, {enabled: !(last && free), primary: true});
   }
-  addBtn('prev', '‹ Anterior', 36, 782, 250, 80, {enabled: step > 0});
-  addBtn('next', (last && !free) ? 'Explorar livremente' : 'Seguinte ›', 640, 782, 348, 80, {enabled: !(last && free), primary: true});
   for (const b of buttons) {
     const hov = hoverBtn === b.id && b.enabled;
     ctx.globalAlpha = b.enabled ? 1 : 0.4;
@@ -303,7 +317,8 @@ function activate(id){
   if (id === 'next') { if (step < STEPS.length - 1) step++; else if (!free) free = true; if (!free) setView(step); }
   else if (id === 'prev') { if (step > 0) step--; if (!free) setView(step); }
   else if (id.startsWith('view')) setView(+id.slice(4));
-  else if (id === 'num') { numbers = !numbers; hotspots.forEach(h => h.group.visible = numbers); }
+  else if (id === 'info') infoOpen = true;
+  else if (id === 'closeinfo') infoOpen = false;
   else if (id === 'anim') { animOn = !animOn; walkOn = false; }
   else if (id === 'walk') { walkOn = !walkOn; if (walkOn) animOn = true; }
   syncAnim(); drawPanel();
@@ -473,7 +488,7 @@ function loadModel(idx = 0, tried = []){
       setupAnim(obj);
       const bones = []; obj.traverse(o => { if (o.isBone) bones.push(o); });
       const box = new THREE.Box3().setFromObject(modelGroup);
-      buildHotspots(bones, box, meshes);
+      buildHotspots(bones, box, meshes); hotspots.forEach(h => { h.group.visible = false; });
       ready = true; setView(0); syncAnim(); drawPanel();
       setLoad(100); showReady();
     } catch (e) { console.error(e); loadError('Não foi possível preparar o modelo 3D', 'Recarregue a página ou tente noutro browser.'); }
