@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estudo: Artrópodes das Furnas do Cavalum (VR)</title>
+<style>
+:root{--bg:#15100c;--card:#201813;--line:#3b2e24;--cobre:#a86a37;--tx:#efe6dc;--mut:#a8998a;color-scheme:dark;font-family:system-ui,"Segoe UI",Roboto,Arial,sans-serif}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--bg);overflow:hidden;color:var(--tx)}
+#app{position:fixed;top:0;left:0;right:0;bottom:0}
+canvas{display:block}
+#lobby{position:fixed;top:0;left:0;right:0;bottom:0;z-index:10;display:grid;place-items:center;text-align:center;padding:24px;
+  background:radial-gradient(ellipse at 50% 45%,#2a2019 0%,#15100c 70%)}
+#lobby.off{display:none}
+#lobby .in{max-width:640px;width:100%}
+#lobby h1{font-size:clamp(18px,3.2vw,26px);font-weight:600;margin-bottom:18px}
+#previa{display:block;margin:0 auto 20px;max-width:min(90%,520px);max-height:42vh;border-radius:14px;object-fit:contain}
+#lobby b{display:block;font-size:18px;margin-bottom:6px}
+#lobby .pbar{width:min(300px,70vw);height:6px;background:var(--line);border-radius:3px;margin:14px auto 8px;overflow:hidden}
+#lobby .pbar i{display:block;height:100%;width:0;background:var(--cobre);border-radius:3px;transition:width .25s}
+#lobby small{display:block;color:var(--mut);font-size:13px;line-height:1.5}
+#pronto{margin-top:6px;font-size:15px;line-height:1.5;color:var(--tx)}
+#pronto.off,#loadBox.off{display:none}
+#VRButton{z-index:20}
+#VRButton.hold{display:none!important}
+#ajuda{position:fixed;left:14px;bottom:14px;z-index:5;font-size:13px;color:var(--mut);background:rgba(32,24,19,.8);border:1px solid var(--line);border-radius:8px;padding:8px 12px;max-width:min(460px,60vw);line-height:1.45}
+#ajuda.off{display:none}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="lobby"><div class="in">
+  <img id="previa" src="./previa.png" alt="" onerror="this.remove()">
+  <h1>Estudo: Artrópodes das Furnas do Cavalum</h1>
+  <div id="loadBox"><b id="loadT">A carregar modelo…</b><div class="pbar"><i id="loadBar"></i></div><small id="loadP">0 %</small></div>
+  <p id="pronto" class="off"></p>
+</div></div>
+<div id="ajuda" class="off">Modo de pré-visualização. Arraste para olhar à volta. W/S aproxima, A/D roda, R/F inclina (depois de "Explorar livremente").</div>
+<noscript>É preciso JavaScript.</noscript>
+
+<script>
+/* se o código da página falhar (por exemplo, depois de editar uma linha), mostra o erro em vez de ficar parado */
+(function(){
+  function show(m){
+    var t=document.getElementById('loadT'),p=document.getElementById('loadP'),b=document.getElementById('loadBox'),l=document.getElementById('lobby'),bar=document.getElementById('loadBar');
+    if(!p)return; if(b)b.classList.remove('off'); if(l)l.classList.remove('off');
+    if(t)t.textContent='Erro no código da página';
+    p.innerHTML='<code>'+String(m).replace(/</g,'&lt;')+'</code><br>Verifique a última alteração feita ao ficheiro.';
+    if(bar&&bar.parentNode)bar.parentNode.style.display='none';
+  }
+  addEventListener('error',function(e){ if(!window.__vrOk) show((e.message||'erro')+(e.lineno?' (linha '+e.lineno+')':'')); });
+  addEventListener('unhandledrejection',function(e){ if(!window.__vrOk) show(e.reason&&e.reason.message?e.reason.message:e.reason); });
+})();
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {FBXLoader} from 'three/addons/loaders/FBXLoader.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {VRButton} from 'three/addons/webxr/VRButton.js';
+import {toCreasedNormals} from 'three/addons/utils/BufferGeometryUtils.js';
+
+/* ======================= CONFIGURAÇÃO ======================= */
+const MODEL_URL = './model/pseudoscorpion.fbx';
+const ORIENT_Y = 180;          // graus: roda o modelo para a frente ficar virada para quem vê
+const MODEL_SIZE = 0.7;        // metros (maior lado do modelo em VR). Mais alto = modelo maior
+const PIVOT_POS = [0, 1.25, -0.65];  // onde o modelo flutua (x, altura, distância à frente)
+const PANEL_POS = [0.8, 1.22, -0.72];
+const ANIM_FPS = 24, ANIM_REST = [0, 10], ANIM_TRANS = [10, 30], ANIM_LOOP = [30, 211];
+const ANIM_TRIGGER_STEP = 1, ANIM_FADE = 0.5, ANIM_FADE_OUT = 1.8, ANIM_TRANS_SPEED = 0.65;
+const LEG_RED = '#802813', LEG_ORANGE = '#d68c3f', LEG_INNER = '#9f2813';
+/* Aspeto do corpo e das patas: igual ao do index.html (brilho, verniz, contraste, patas em vidro) */
+const ROUGHNESS = 0.32, CLEARCOAT = 0.2, CLEARCOAT_ROUGHNESS = 0.22, ENV_INTENSITY = 0.9, DIFFUSE = 0.86;
+const BODY_CONTRAST = 1.2, FANG_CONTRAST = 1.7, FANG_DARKEN = 0.8, FANG_MATCH = /fang|presa|chel|quel/i;
+const SMOOTH_ANGLE = 110;           // suavização das arestas (0 = desligada)
+const LEG_TRANSMISSION = 0.62, LEG_GLASS_ROUGHNESS = 0.32, LEG_GLASS_CLEARCOAT = 0.2, LEG_AMBER = '#e5a750';
+const LEG_GLASS = !new URLSearchParams(location.search).has('semi');   // ?semi = vidro simples (sem transmissão), se a VR ficar lenta
+const RENDER_SCALE = 1.25;          // nitidez em VR (1 = normal; 1.4 = mais nítido e mais pesado)
+const LEG_SPREAD = 0.98, LEG_INNER_STRENGTH = 0.72, LEG_INNER_REACH = 0.4;
+/* Pinças (pedipalpos): vermelho mais visível; as restantes patas ficam como estavam */
+const PINCER_RED = '#7a320a';     // cor do vermelho das pinças (mude só o que está entre aspas)
+const PINCER_SPREAD = 1.5;        // largura do vermelho: mais alto = mais vermelho em cada segmento
+const PINCER_MATCH = /pedipalp|pincher|claw/i;   // NÃO apagar: identifica as pinças pelo nome dos ossos
+/* Controlo do modelo com os joysticks (só depois de "Explorar livremente").
+   Esquerdo: aproximar / afastar. Direito: rodar (horizontal) e inclinar (vertical). Todos com limites. */
+const CTRL = {distMin: 0.1, distMax: 2.0,           // distância do modelo à cabeça, em metros (0.1 = inspeção muito próxima)
+              rotSpeed: 100, moveSpeed: 0.5, dead: 0.2};   // a rotação é livre, sem limites
+/* Locomoção (desligada). Para ativar: enabled:true. Stick esquerdo anda, stick direito roda aos saltos. */
+const LOCOMOTION = {enabled: false, speed: 1.4, snapTurnDeg: 30, deadzone: 0.25};
+/* ============================================================ */
+
+const $ = id => document.getElementById(id);
+const Q = new URLSearchParams(location.search);
+const LITE = Q.has('lite');
+const DEBUG = Q.has('debug');       // mostra no painel os valores dos joysticks (para testar com o emulador)
+const PREVIEW = Q.has('preview');   // mostra o modelo também fora de VR (só para testes)
+const DEG = Math.PI / 180;
+window.__vrStarted = true;
+
+const STEPS = [
+ {t:'Um Habitante Exclusivo das Profundezas da Madeira', s:'<i>Paraliochthonius cavalensis</i> (Pseudoscorpiones, Chthoniidae)',
+  p:'Descoberto cientificamente em 2004, o <i>Paraliochthonius cavalensis</i> é o primeiro pseudoescorpião <b>troglóbio</b> conhecido em todo o arquipélago da Madeira — um termo que designa espécies estritamente adaptadas à vida permanente no interior de cavernas e incapazes de sobreviver à superfície. Esta espécie é endémica dos tubos de lava vulcânica das <b>Grutas do Cavalum</b>, situadas no concelho de <b>Machico</b> (Ilha da Madeira), onde habita zonas profundas e húmidas a dezenas de metros da entrada. Apesar de possuir pinças (pedipalpos) semelhantes às de um escorpião, não tem cauda nem ferrão venenoso, mede apenas cerca de <b>1,8 a 2,1 milímetros</b> de comprimento e é totalmente inofensivo para o ser humano.',
+  v:{rot:[35,-30,0], off:[0,0,0], sc:1}},
+ {t:'Sentir e Caçar sem Olhos', s:'Morfologia de Precisão na Ausência de Luz',
+  p:'Como vive na escuridão total dos tubos vulcânicos, o <i>Paraliochthonius cavalensis</i> apresenta uma adaptação clássica dos animais cavernícolas: a <b>ausência completa de olhos ou manchas oculares</b> (anoftalmia), uma vez que a visão deixa de ter utilidade evolutiva neste ambiente. Para compensar, desenvolveu apêndices longos e esbeltos. Os seus <b>pedipalpos (pinças)</b> alongados — dotados de dentes em forma de serra e longas <b>sedas sensoriais e tricobótrios</b> (pelos táteis microscópicos) — funcionam como radares de alta precisão que detetam as mais subtis vibrações no ar e movimentos sobre a rocha húmida, permitindo-lhe localizar pequenas presas como colêmbolos sem nunca precisar de ver.',
+  v:{rot:[30,0,0], off:[0,0,0.06], sc:1.3}},
+ {t:'Um Exoesqueleto Despigmentado e Predador Discreto', s:'Ecologia e Equilíbrio Subterrâneo',
+  p:'Outra adaptação marcante desta espécie à vida subterrânea é a <b>despigmentação e o amolecimento parcial do exoesqueleto</b>. Sem exposição à radiação solar, o animal não necessita de produzir pigmentos escuros protetores, apresentando um abdómen pálido e translúcido em contraste com o tom pardo-rojizo suave das pinças e do cefalotórax. No ecossistema das Grutas do Cavalum, este diminuto aracnídeo atua como um <b>predador especializado</b> de invertebrados ainda menores, desempenhando um papel essencial na regulação das cadeias alimentares subterrâneas e na manutenção do equilíbrio ecológico deste habitat insular único.',
+  v:{rot:[10,90,0], off:[0,0,0.05], sc:1.2}},
+ {t:'Proteger um Ecossistema Extremamente Frágil', s:'Ameaças e Ética Científica',
+  p:'Por viverem num espaço restrito e isolado, estas populações enfrentam graves ameaças: a <b>perturbação humana direta</b> (visitas não regulamentadas, pisoteio do solo húmido, poluição e alteração da luz/temperatura), a <b>falta de proteção legal formal</b> e as <b>alterações climáticas</b>, que afetam a humidade estável exigida pela espécie. Além disso, <b>nunca se devem recolher artrópodes vivos para exposição ou divulgação pública</b>: como a população é muito reduzida e altamente sensível às condições de temperatura e humidade da gruta, a remoção de indivíduos provoca elevada mortalidade e pode comprometer a sobrevivência da espécie. Ferramentas digitais em 3D permitem conhecer e valorizar esta fauna sem perturbar o seu refúgio natural.',
+  v:{rot:[80,0,0], off:[0,0,0], sc:1}}
+];
+const VIEW_NAMES = ['1. Geral', '2. Pedipalpos', '3. Abdómen', '4. Topo'];
+const HOTSPOTS = [
+ {n:'01', f:[0.30, 0.26], t:'Pedipalpos com Tricobótrios', d:'Pinças sensoriais táteis que detetam vibrações no ar (sem veneno).'},
+ {n:'02', f:[0, 0.06],    t:'Ausência de Olhos (Anoftalmia)', d:'Adaptação evolutiva à escuridão total dos tubos de lava.'},
+ {n:'03', f:[0, -0.21],   t:'Opistossoma Despigmentado', d:'Exoesqueleto pálido e parcialmente amolecido, típico de troglóbios.'}
+];
+
+/* ------------------------- ecrã de carregamento ------------------------- */
+function setLoad(p, titulo){
+  p = Math.max(0, Math.min(100, Math.round(p)));
+  $('loadBar').style.width = p + '%'; $('loadP').textContent = p + ' %';
+  if (titulo) $('loadT').textContent = titulo;
+}
+function loadError(t, d){ $('loadBox').classList.remove('off'); $('loadT').textContent = t; $('loadP').innerHTML = d; $('loadBar').parentNode.style.display = 'none'; $('lobby').classList.remove('off'); }
+function showReady(){
+  window.__vrOk = true;
+  $('loadBox').classList.add('off');
+  const p = $('pronto'); p.classList.remove('off');
+  const vr = navigator.xr && navigator.xr.isSessionSupported ? navigator.xr.isSessionSupported('immersive-vr') : Promise.resolve(false);
+  vr.then(ok => {
+    if (ok) { p.innerHTML = 'Modelo pronto. Coloque o visor e carregue em <b style="display:inline">Entrar em VR</b>.'; const b = $('VRButton'); if (b) b.classList.remove('hold'); }
+    else p.innerHTML = 'Modelo pronto, mas este dispositivo ou browser não suporta VR (WebXR). Abra esta página no browser do visor, ou num PC com visor ligado, em Chrome ou Edge.';
+  }).catch(() => { p.textContent = 'Modelo pronto, mas não foi possível verificar o suporte de VR.'; });
+  if (PREVIEW) { $('lobby').classList.add('off'); $('ajuda').classList.remove('off'); }
+}
+
+/* ------------------------- cena, câmara, renderer ------------------------- */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x15100c);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.05, 60);
+const rig = new THREE.Group();            // "dolly": mover o rig move o utilizador (locomoção)
+scene.add(rig); rig.add(camera);
+const DESK_POS = new THREE.Vector3(0.45, 1.45, 1.05), DESK_TARGET = new THREE.Vector3(0.42, 1.2, -0.9);
+camera.position.copy(DESK_POS);
+if (Q.has('head')) camera.position.set(0, 1.6, 0);
+
+const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+renderer.xr.setFramebufferScaleFactor(LITE ? 0.8 : RENDER_SCALE);
+try { renderer.xr.setFoveation(0); } catch (e) {}
+$('app').appendChild(renderer.domElement);
+
+try { if (!LITE) scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; } catch (e) { console.warn('Sem reflexos de ambiente', e); }
+const NOENV = !scene.environment;
+const key = new THREE.DirectionalLight(0xffffff, NOENV ? 2.4 : 1.1); key.position.set(2, 4, 3); scene.add(key);
+const rim = new THREE.DirectionalLight(0xbfe9e4, NOENV ? 1.2 : 0.6); rim.position.set(-3, 2, -3); scene.add(rim);
+scene.add(new THREE.AmbientLight(0xffffff, NOENV ? 0.9 : 0.25));
+
+/* fundo: gradiente radial em bronze, mais escuro no centro (na direção do modelo) e mais claro à volta */
+const dome = new THREE.Mesh(new THREE.SphereGeometry(40, 48, 32), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: {cDark: {value: new THREE.Color(0x0d0806)}, cMid: {value: new THREE.Color(0x3d2614)}, cEdge: {value: new THREE.Color(0x8a5a2c)}},
+  vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'varying vec3 vDir; uniform vec3 cDark; uniform vec3 cMid; uniform vec3 cEdge; void main(){ float a = acos(clamp(dot(normalize(vDir), vec3(0.0, 0.0, -1.0)), -1.0, 1.0)) / 3.14159265; vec3 c = mix(cDark, cMid, smoothstep(0.0, 0.45, a)); c = mix(c, cEdge, smoothstep(0.35, 1.0, a)); gl_FragColor = vec4(c, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n }'
+}));
+dome.renderOrder = -10; scene.add(dome);
+/* chão: disco com brilho bronze nas bordas, a dar profundidade */
+const fc = document.createElement('canvas'); fc.width = fc.height = 256; { const x = fc.getContext('2d'), g = x.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, 'rgba(8,5,3,0.9)'); g.addColorStop(0.55, 'rgba(61,38,20,0.7)'); g.addColorStop(1, 'rgba(138,90,44,0)'); x.fillStyle = g; x.fillRect(0, 0, 256, 256); }
+const floorTex = new THREE.CanvasTexture(fc); floorTex.colorSpace = THREE.SRGBColorSpace;
+const floor = new THREE.Mesh(new THREE.CircleGeometry(2.8, 64).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({map: floorTex, transparent: true, depthWrite: false, toneMapped: false}));
+floor.position.y = 0.002; scene.add(floor);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.copy(Q.has('head') ? new THREE.Vector3(0, 1.25, -0.65) : DESK_TARGET); controls.enableDamping = true; controls.minDistance = 0.4; controls.maxDistance = 5;
+controls.update();
+
+const pivot = new THREE.Group();          // o que roda, se aproxima e se agarra
+pivot.position.set(...PIVOT_POS);
+scene.add(pivot);
+const modelGroup = new THREE.Group();     // modelo normalizado (tamanho e centro)
+pivot.add(modelGroup);
+
+/* ------------------------- estado ------------------------- */
+let step = 0, free = false, animOn = true, numbers = true, hoverBtn = null, grabbed = false;
+let mixer = null, acts = null, animMode = 'rest', ready = false;
+let viewTarget = {rot: [35, -30, 0], off: [0, 0, 0], sc: 1}, viewUntil = 0;
+const hotspots = [];
+
+/* ------------------------- painel (canvas -> textura) ------------------------- */
+const PW = 1024, PH = 900;
+const pc = document.createElement('canvas'); pc.width = PW; pc.height = PH;
+const ctx = pc.getContext('2d');
+const panelTex = new THREE.CanvasTexture(pc);
+panelTex.colorSpace = THREE.SRGBColorSpace; panelTex.anisotropy = 8;
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9 * PH / PW), new THREE.MeshBasicMaterial({map: panelTex, toneMapped: false}));
+panel.position.set(...PANEL_POS); panel.rotation.y = -0.5;
+scene.add(panel);
+const FONT = 'system-ui,"Segoe UI",Roboto,Arial,sans-serif';
+let buttons = [], lastSticks = [0, 0, 0, 0], dbgT = 0;
+
+function parseRich(html){
+  const out = []; let b = false, i = false; const re = /<(\/?)(b|i)>|([^<]+)/g; let m;
+  while ((m = re.exec(html))) {
+    if (m[2]) { const on = !m[1]; if (m[2] === 'b') b = on; else i = on; }
+    else m[3].split(/(\s+)/).forEach(t => { if (t) out.push({t, b, i}); });
+  }
+  return out;
+}
+function drawRich(html, x, y, maxW, lineH, size, color, bold){
+  let cx = x, cy = y;
+  for (const k of parseRich(html)) {
+    ctx.font = (k.i ? 'italic ' : '') + ((k.b || bold) ? '700 ' : '400 ') + size + 'px ' + FONT;
+    const w = ctx.measureText(k.t).width;
+    if (/^\s+$/.test(k.t)) { if (cx > x) cx += w; continue; }
+    if (cx + w > x + maxW && cx > x) { cx = x; cy += lineH; }
+    ctx.fillStyle = color; ctx.fillText(k.t, cx, cy); cx += w;
+  }
+  return cy + lineH;
+}
+function rr(x, y, w, h, r){ ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function addBtn(id, label, x, y, w, h, o = {}){ buttons.push({id, label, x, y, w, h, enabled: o.enabled !== false, primary: !!o.primary, on: o.on}); }
+
+function drawPanel(){
+  const s = STEPS[step], last = step === STEPS.length - 1;
+  ctx.clearRect(0, 0, PW, PH);
+  ctx.fillStyle = '#201813'; rr(0, 0, PW, PH, 28); ctx.fill();
+  ctx.strokeStyle = '#3b2e24'; ctx.lineWidth = 3; rr(1.5, 1.5, PW - 3, PH - 3, 28); ctx.stroke();
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#a8998a'; ctx.font = '400 24px ' + FONT; ctx.fillText('Estudo: Artrópodes das Furnas do Cavalum', 36, 30);
+  ctx.fillStyle = '#efe6dc'; ctx.font = '400 30px ' + FONT; ctx.fillText('Fase ' + (step + 1) + ' / ' + STEPS.length, 36, 80);
+  ctx.fillStyle = '#3b2e24'; rr(250, 90, 738, 14, 7); ctx.fill();
+  ctx.fillStyle = '#a86a37'; rr(250, 90, 738 * (step + 1) / STEPS.length, 14, 7); ctx.fill();
+  const yT = drawRich(s.t, 36, 136, 950, 50, 42, '#efe6dc', true);
+  const yS = Math.max(yT, 236);
+  drawRich(s.s, 36, yS, 950, 34, 25, '#a8998a', false);
+  drawRich(s.p, 36, yS + 52, 952, 34, 26, '#efe6dc', false);
+
+  buttons = [];
+  if (free) {
+    for (let i = 0; i < 4; i++) addBtn('view' + i, VIEW_NAMES[i], 36 + i * 154, 690, 146, 64, {});
+    addBtn('num', numbers ? 'Ocultar números' : 'Mostrar números', 664, 690, 160, 64, {on: numbers});
+    addBtn('anim', animOn ? 'Animação: ligada' : 'Animação: desligada', 832, 690, 156, 64, {on: animOn});
+  }
+  addBtn('prev', '‹ Anterior', 36, 782, 250, 80, {enabled: step > 0});
+  addBtn('next', (last && !free) ? 'Explorar livremente' : 'Seguinte ›', 640, 782, 348, 80, {enabled: !(last && free), primary: true});
+  for (const b of buttons) {
+    const hov = hoverBtn === b.id && b.enabled;
+    ctx.globalAlpha = b.enabled ? 1 : 0.4;
+    ctx.fillStyle = hov ? '#a86a37' : (b.primary ? '#a86a37' : '#2d231b');
+    if (b.primary && hov) ctx.fillStyle = '#c0824a';
+    rr(b.x, b.y, b.w, b.h, 14); ctx.fill();
+    if (b.on) { ctx.strokeStyle = '#a86a37'; ctx.lineWidth = 3; rr(b.x, b.y, b.w, b.h, 14); ctx.stroke(); }
+    ctx.fillStyle = '#efe6dc'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+    let size = b.h > 70 ? 30 : 22; ctx.font = '400 ' + size + 'px ' + FONT;
+    while (ctx.measureText(b.label).width > b.w - 16 && size > 14) { size -= 1; ctx.font = '400 ' + size + 'px ' + FONT; }
+    ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.globalAlpha = 1;
+  }
+  if (DEBUG) {
+    eA.setFromQuaternion(pivot.quaternion, 'YXZ'); const hd = headDistance();
+    ctx.fillStyle = '#a8998a'; ctx.font = '400 17px ' + FONT; ctx.textBaseline = 'top';
+    ctx.fillText('esq(' + lastSticks[0].toFixed(2) + ', ' + lastSticks[1].toFixed(2) + ')  dir(' + lastSticks[2].toFixed(2) + ', ' + lastSticks[3].toFixed(2) + ')   distância ' + hd.d.toFixed(2) + ' m   yaw ' + Math.round(eA.y / DEG) + '°   inclinação ' + Math.round(eA.x / DEG) + '°' + (free ? '' : '   (joysticks ativos depois de Explorar livremente)'), 36, 868);
+  }
+  panelTex.needsUpdate = true;
+}
+function buttonAt(uv){
+  const x = uv.x * PW, y = (1 - uv.y) * PH;
+  return buttons.find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) || null;
+}
+
+/* ------------------------- ações ------------------------- */
+function setView(i){ const v = STEPS[Math.max(0, Math.min(STEPS.length - 1, i))].v; viewTarget = v; viewUntil = performance.now() + 3000; }
+function syncAnim(){
+  if (!mixer) return;
+  const quer = free ? animOn : step >= ANIM_TRIGGER_STEP;
+  if (quer && animMode !== 'anim') {
+    animMode = 'anim'; acts.rest.fadeOut(ANIM_FADE); acts.loop.stop();
+    acts.trans.timeScale = ANIM_TRANS_SPEED; acts.trans.reset().fadeIn(ANIM_FADE).play();
+  } else if (!quer && animMode !== 'rest') {
+    animMode = 'rest';
+    [acts.trans, acts.loop].forEach(a => { if (a.isRunning()) { a.fadeOut(ANIM_FADE_OUT); a.halt(ANIM_FADE_OUT); } });
+    acts.rest.reset().fadeIn(ANIM_FADE_OUT).play();
+  }
+}
+function activate(id){
+  if (id === 'next') { if (step < STEPS.length - 1) step++; else if (!free) free = true; if (!free) setView(step); }
+  else if (id === 'prev') { if (step > 0) step--; if (!free) setView(step); }
+  else if (id.startsWith('view')) setView(+id.slice(4));
+  else if (id === 'num') { numbers = !numbers; hotspots.forEach(h => h.group.visible = numbers); }
+  else if (id === 'anim') animOn = !animOn;
+  syncAnim(); drawPanel();
+}
+
+/* ------------------------- modelo ------------------------- */
+function sampleTracks(clip, name, f0, f1, mode){
+  const info = clip.tracks.map(tr => ({tr, it: tr.createInterpolant(), n: tr.getValueSize()}));
+  const val = (o, f) => Array.from(o.it.evaluate(f / ANIM_FPS));
+  let closed = false;
+  if (mode === 'loop') closed = info.every(o => { const a = val(o, f0), b = val(o, f1);
+    return o.n === 4 ? Math.abs(a[0]*b[0] + a[1]*b[1] + a[2]*b[2] + a[3]*b[3]) > 0.99999 : a.every((x, i) => Math.abs(x - b[i]) < 1e-3); });
+  const last = mode === 'loop' && closed ? f1 - 1 : f1;
+  const tracks = info.map(o => {
+    const times = [], values = [];
+    for (let f = f0; f <= last; f++) { times.push((f - f0) / ANIM_FPS); values.push(...val(o, f)); }
+    if (mode === 'loop') { times.push((last + 1 - f0) / ANIM_FPS); values.push(...val(o, f0)); }
+    return new o.tr.constructor(o.tr.name, times, values);
+  });
+  return new THREE.AnimationClip(name, -1, tracks);
+}
+function holdClip(clip, frame){
+  const t = frame / ANIM_FPS;
+  return new THREE.AnimationClip('rest', 1 / ANIM_FPS, clip.tracks.map(tr => {
+    const v = Array.from(tr.createInterpolant().evaluate(t));
+    return new tr.constructor(tr.name, [0, 1 / ANIM_FPS], v.concat(v));
+  }));
+}
+function setupAnim(obj){
+  const clip = obj.animations && obj.animations[0];
+  if (!clip || !clip.tracks.length) { console.warn('O FBX não tem animação.'); return; }
+  mixer = new THREE.AnimationMixer(obj);
+  acts = {rest: mixer.clipAction(holdClip(clip, ANIM_REST[0])),
+          trans: mixer.clipAction(sampleTracks(clip, 'trans', ANIM_TRANS[0], ANIM_TRANS[1], 'range')),
+          loop: mixer.clipAction(sampleTracks(clip, 'loop', ANIM_LOOP[0], ANIM_LOOP[1], 'loop'))};
+  [acts.rest, acts.trans].forEach(a => { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; });
+  acts.loop.setLoop(THREE.LoopRepeat, Infinity);
+  mixer.addEventListener('finished', e => {
+    if (e.action === acts.trans && animMode === 'anim') { acts.loop.timeScale = 1; acts.loop.reset().fadeIn(0.15).play(); acts.trans.fadeOut(0.15); }
+  });
+  acts.rest.play();
+}
+
+function isPincer(m){
+  const g = m.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+  if (!si || !sw || !m.skeleton) return false;
+  const cnt = new Map();
+  for (let i = 0; i < si.count; i++) { let bi = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = sw.array[i * 4 + k]; if (w > bw) { bw = w; bi = si.array[i * 4 + k]; } } cnt.set(bi, (cnt.get(bi) || 0) + 1); }
+  let best = -1, bc = 0; cnt.forEach((c, b) => { if (c > bc) { bc = c; best = b; } });
+  const bone = m.skeleton.bones[best];
+  return !!(bone && PINCER_MATCH.test(bone.name));
+}
+function bodyMaterial(map, m){
+  const mat = new THREE.MeshPhysicalMaterial({map, color: new THREE.Color().setScalar(DIFFUSE), roughness: ROUGHNESS, metalness: 0, envMapIntensity: ENV_INTENSITY,
+    specularIntensity: 0.6, clearcoat: CLEARCOAT, clearcoatRoughness: CLEARCOAT_ROUGHNESS, side: THREE.DoubleSide});
+  const isFang = FANG_MATCH.test(m.name + ' ' + (m.parent ? m.parent.name : '')), con = isFang ? FANG_CONTRAST : BODY_CONTRAST, dk = isFang ? FANG_DARKEN : 1;
+  mat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>',
+    '#include <map_fragment>\n diffuseColor.rgb = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(' + con.toFixed(3) + ')) * ' + dk.toFixed(3) + ';'); };
+  mat.customProgramCacheKey = () => 'grade-' + con + '-' + dk;
+  return mat;
+}
+function legMaterial(){
+  const p = {vertexColors: true, color: new THREE.Color().setScalar(DIFFUSE), roughness: LEG_GLASS_ROUGHNESS, metalness: 0, side: THREE.DoubleSide,
+    specularIntensity: 0.6, clearcoat: LEG_GLASS_CLEARCOAT, clearcoatRoughness: 0.22, envMapIntensity: 1.0};
+  if (LEG_GLASS) Object.assign(p, {transmission: LEG_TRANSMISSION, thickness: 0.06, ior: 1.45, attenuationColor: new THREE.Color(LEG_AMBER), attenuationDistance: 0.12});
+  else Object.assign(p, {transparent: true, opacity: 0.8});
+  return new THREE.MeshPhysicalMaterial(p);
+}
+function colorLegs(meshes){
+  const red = new THREE.Color(LEG_RED), orange = new THREE.Color(LEG_ORANGE), inner = new THREE.Color(LEG_INNER), c = new THREE.Color(), v = new THREE.Vector3();
+  let rmin = Infinity, rmax = 0;
+  meshes.forEach(m => { const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld); const r = Math.hypot(v.x - modelGroup.position.x, v.z - modelGroup.position.z); rmin = Math.min(rmin, r); rmax = Math.max(rmax, r); } });
+  const redP = new THREE.Color(PINCER_RED);
+  meshes.forEach(m => {
+    const pinca = isPincer(m), R = pinca ? redP : red, SP = pinca ? PINCER_SPREAD : LEG_SPREAD;
+    const g = m.geometry, p = g.attributes.position; g.computeBoundingBox();
+    const bb = g.boundingBox, s = bb.getSize(new THREE.Vector3()), ax = (s.x >= s.y && s.x >= s.z) ? 'x' : (s.y >= s.z ? 'y' : 'z'), lo = bb.min[ax], len = s[ax] || 1;
+    const col = new Float32Array(p.count * 3), get = ax === 'x' ? i => p.getX(i) : ax === 'y' ? i => p.getY(i) : i => p.getZ(i);
+    for (let i = 0; i < p.count; i++) {
+      const t = Math.min(Math.max((get(i) - lo) / len, 0), 1), w = Math.pow(Math.sin(Math.PI * t), SP);
+      c.copy(R).lerp(orange, w);
+      v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld);
+      const rn = (Math.hypot(v.x - modelGroup.position.x, v.z - modelGroup.position.z) - rmin) / ((rmax - rmin) || 1);
+      c.lerp(inner, Math.pow(Math.max(1 - rn / LEG_INNER_REACH, 0), 1.5) * LEG_INNER_STRENGTH);
+      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    m.material = legMaterial();
+  });
+  console.log('Segmentos das pinças com mais vermelho: ' + meshes.filter(isPincer).length + ' de ' + meshes.length);
+}
+
+function makeNumberTex(n){
+  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+  x.fillStyle = 'rgba(21,16,12,.88)'; x.beginPath(); x.arc(64, 64, 58, 0, 7); x.fill();
+  x.strokeStyle = '#d8c9b8'; x.lineWidth = 6; x.stroke();
+  x.fillStyle = '#efe6dc'; x.font = '700 54px ' + FONT; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(n, 64, 68);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function makeTipTex(title, desc){
+  const c = document.createElement('canvas'); c.width = 640; c.height = 240; const x = c.getContext('2d');
+  x.fillStyle = 'rgba(32,24,19,.96)'; x.fillRect(0, 0, 640, 240); x.strokeStyle = '#3b2e24'; x.lineWidth = 6; x.strokeRect(3, 3, 634, 234);
+  x.textBaseline = 'top'; x.fillStyle = '#efe6dc'; x.font = '700 34px ' + FONT; x.fillText(title, 24, 22, 592);
+  x.fillStyle = '#a8998a'; x.font = '400 28px ' + FONT;
+  let line = '', y = 76; for (const w of desc.split(' ')) { const t = line ? line + ' ' + w : w; if (x.measureText(t).width > 592 && line) { x.fillText(line, 24, y); y += 36; line = w; } else line = t; }
+  x.fillText(line, 24, y);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+function buildHotspots(bone_candidates, box, skinMeshes){
+  const size = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3());
+  const ray = new THREE.Raycaster(); ray.camera = camera;
+  HOTSPOTS.forEach(h => {
+    const x = ctr.x + h.f[0] * size.x, z = ctr.z + h.f[1] * size.z;
+    ray.set(new THREE.Vector3(x, box.max.y + 1, z), new THREE.Vector3(0, -1, 0));
+    const hit = ray.intersectObjects(skinMeshes, false);
+    const pos = hit.length ? hit[0].point.clone().add(new THREE.Vector3(0, 0.012, 0)) : new THREE.Vector3(x, box.max.y, z);
+    const group = new THREE.Group(); group.position.copy(pos); scene.add(group);
+    const spr = new THREE.Sprite(new THREE.SpriteMaterial({map: makeNumberTex(h.n), depthTest: true}));
+    spr.scale.set(0.045, 0.045, 1); group.add(spr);
+    const hitSph = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 12), new THREE.MeshBasicMaterial({visible: false}));
+    group.add(hitSph);
+    const tip = new THREE.Sprite(new THREE.SpriteMaterial({map: makeTipTex(h.t, h.d), depthTest: false, transparent: true}));
+    tip.scale.set(0.32, 0.12, 1); tip.position.set(0, 0.11, 0); tip.renderOrder = 10; tip.visible = false; group.add(tip);
+    let best = null, bd = 1e9;
+    bone_candidates.forEach(b => { const d = b.getWorldPosition(new THREE.Vector3()).distanceTo(pos); if (d < bd) { bd = d; best = b; } });
+    if (best) best.attach(group);
+    hitSph.userData.hot = {tip};
+    hotspots.push({group, tip, hit: hitSph});
+  });
+}
+
+const MODEL_CANDIDATES = [MODEL_URL, './pseudoscorpion.fbx', './Model/pseudoscorpion.fbx', './models/pseudoscorpion.fbx', '../model/pseudoscorpion.fbx'];
+function loadModel(idx = 0, tried = []){
+  const url = MODEL_CANDIDATES[idx];
+  const fl = new THREE.FileLoader(); fl.setResponseType('arraybuffer');
+  fl.load(url, async buf => {
+    try {
+      setLoad(65);
+      await new Promise(r => setTimeout(r, 60));
+      const obj = new FBXLoader().parse(buf, url.replace(/[^/]*$/, ''));
+      obj.rotation.y = ORIENT_Y * DEG;
+      const meshes = []; obj.traverse(m => { if (m.isMesh) meshes.push(m); });
+      const legs = [];
+      for (let i = 0; i < meshes.length; i++) {
+        const m = meshes[i];
+        if (m.isSkinnedMesh) m.frustumCulled = false;
+        const old = Array.isArray(m.material) ? m.material : [m.material];
+        const map = old.map(o => o && o.map).find(Boolean);
+        if (SMOOTH_ANGLE > 0) { try { m.geometry = toCreasedNormals(m.geometry, SMOOTH_ANGLE * DEG); } catch (e) { if (!m.geometry.attributes.normal) m.geometry.computeVertexNormals(); } }
+        if (map) { map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = renderer.capabilities.getMaxAnisotropy(); m.material = bodyMaterial(map, m); }
+        else legs.push(m);
+        if (i % 4 === 3) { setLoad(70 + 22 * (i + 1) / meshes.length); await new Promise(r => setTimeout(r, 0)); }
+      }
+      modelGroup.add(obj);
+      const box0 = new THREE.Box3().setFromObject(obj), sz = box0.getSize(new THREE.Vector3()), ctr = box0.getCenter(new THREE.Vector3());
+      obj.position.sub(ctr);
+      modelGroup.scale.setScalar(MODEL_SIZE / Math.max(sz.x, sz.y, sz.z));
+      modelGroup.updateMatrixWorld(true);
+      if (legs.length >= 8) colorLegs(legs);
+      setupAnim(obj);
+      const bones = []; obj.traverse(o => { if (o.isBone) bones.push(o); });
+      const box = new THREE.Box3().setFromObject(modelGroup);
+      buildHotspots(bones, box, meshes);
+      ready = true; setView(0); syncAnim(); drawPanel();
+      setLoad(100); showReady();
+    } catch (e) { console.error(e); loadError('Não foi possível preparar o modelo 3D', 'Recarregue a página ou tente noutro browser.'); }
+  }, xhr => { if (xhr && xhr.loaded) setLoad(xhr.total ? 60 * Math.min(1, xhr.loaded / xhr.total) : Math.min(55, xhr.loaded / 1048576 * 8), 'A carregar modelo…'); },
+  err => {
+    tried.push(new URL(url, location.href).href + ' — ' + ((err && err.message) || 'erro'));
+    if (idx + 1 < MODEL_CANDIDATES.length) return loadModel(idx + 1, tried);
+    loadError('Modelo não encontrado', 'Esta página: <code>' + location.href.split('?')[0] + '</code><br>Locais tentados:<br><code>' + tried.join('<br>') + '</code><br>Coloque <code>model/pseudoscorpion.fbx</code> na mesma pasta que o vr.html.');
+  });
+}
+
+/* ------------------------- comandos de VR ------------------------- */
+const controllers = [], raycaster = new THREE.Raycaster(), tmpM = new THREE.Matrix4();
+raycaster.camera = camera;
+const rayMat = new THREE.LineBasicMaterial({color: 0xd8c9b8});
+function pickables(){ return [panel, ...hotspots.filter(h => h.group.visible).map(h => h.hit)]; }
+function rayFrom(c){ tmpM.identity().extractRotation(c.matrixWorld); raycaster.ray.origin.setFromMatrixPosition(c.matrixWorld); raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tmpM); }
+function applyHover(hit){
+  let id = null; hotspots.forEach(h => h.tip.visible = false);
+  if (hit) { if (hit.object === panel && hit.uv) { const b = buttonAt(hit.uv); id = b ? b.id : null; } else if (hit.object.userData.hot) hit.object.userData.hot.tip.visible = true; }
+  return id;
+}
+function setHover(id){ if (id !== hoverBtn) { hoverBtn = id; drawPanel(); } }
+
+/* grip: só RODA o modelo (a rotação da mão passa para o modelo; a posição não muda) */
+let gripC = null; const gripQ0 = new THREE.Quaternion(), pivQ0 = new THREE.Quaternion(), qNow = new THREE.Quaternion();
+function gripUpdate(){ if (!grabbed || !gripC) return; gripC.getWorldQuaternion(qNow); pivot.quaternion.copy(qNow).multiply(gripQ0.clone().invert()).multiply(pivQ0); }
+
+for (let i = 0; i < 2; i++) {
+  const c = renderer.xr.getController(i); rig.add(c);
+  const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]);
+  const line = new THREE.Line(geo, rayMat); line.scale.z = 2.5; c.add(line); c.userData.line = line;
+  c.add(new THREE.Mesh(new THREE.SphereGeometry(0.02, 16, 16), new THREE.MeshStandardMaterial({color: 0xa86a37, roughness: 0.5})));
+  c.addEventListener('selectstart', () => { rayFrom(c); const h = raycaster.intersectObjects([panel], false)[0]; if (h && h.uv) { const b = buttonAt(h.uv); if (b && b.enabled) activate(b.id); } });
+  c.addEventListener('squeezestart', () => { if (!free || grabbed) return; grabbed = true; viewUntil = 0; c.userData.holding = true; gripC = c; c.getWorldQuaternion(gripQ0); pivQ0.copy(pivot.quaternion); });
+  c.addEventListener('squeezeend', () => { if (!c.userData.holding) return; c.userData.holding = false; grabbed = false; gripC = null; });
+  controllers.push(c);
+}
+
+/* ------------------------- rato (janela normal) ------------------------- */
+let down = null;
+renderer.domElement.addEventListener('pointerdown', e => { down = {x: e.clientX, y: e.clientY, t: performance.now()}; });
+renderer.domElement.addEventListener('pointermove', e => {
+  if (renderer.xr.isPresenting) return;
+  raycaster.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera);
+  const hit = raycaster.intersectObjects(pickables(), false)[0] || null;
+  const id = applyHover(hit); setHover(id);
+  renderer.domElement.style.cursor = id && buttons.find(b => b.id === id && b.enabled) ? 'pointer' : '';
+});
+renderer.domElement.addEventListener('pointerup', e => {
+  if (renderer.xr.isPresenting || !down) return;
+  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y); down = null;
+  if (moved > 6) return;
+  raycaster.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera);
+  const h = raycaster.intersectObjects([panel], false)[0];
+  if (h && h.uv) { const b = buttonAt(h.uv); if (b && b.enabled) activate(b.id); }
+});
+addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight') activate('next'); else if (e.key === 'ArrowLeft') activate('prev');
+  else if (free && '1234'.includes(e.key) && e.key.length === 1) activate('view' + (+e.key - 1));
+});
+
+/* ------------------------- VR: entrar e sair ------------------------- */
+document.body.appendChild(VRButton.createButton(renderer));
+const vrBtn = document.getElementById('VRButton');
+if (vrBtn && !PREVIEW) vrBtn.classList.add('hold');
+renderer.xr.addEventListener('sessionstart', () => { controls.enabled = false; $('lobby').classList.add('off'); $('ajuda').classList.add('off'); rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); camera.position.set(0, 0, 0); });
+renderer.xr.addEventListener('sessionend', () => { controls.enabled = true; if (!PREVIEW) $('lobby').classList.remove('off'); else $('ajuda').classList.remove('off'); camera.position.copy(DESK_POS); camera.quaternion.identity(); controls.target.copy(DESK_TARGET); controls.update(); });
+
+/* ------------------------- joysticks: aproximar e rodar, com limites ------------------------- */
+const keys = {};
+addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; });
+addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+const _fwd = new THREE.Vector3(), _head = new THREE.Vector3();
+function dz(v){ const d = CTRL.dead; return Math.abs(v) < d ? 0 : (v - Math.sign(v) * d) / (1 - d); }
+function headDistance(){
+  camera.getWorldPosition(_head); _fwd.set(_head.x - pivot.position.x, 0, _head.z - pivot.position.z);
+  return {d: _fwd.length(), dir: _fwd.length() > 1e-4 ? _fwd.normalize().clone() : new THREE.Vector3(0, 0, 1), head: _head.clone()};
+}
+const UP = new THREE.Vector3(0, 1, 0), qS = new THREE.Quaternion(), axR = new THREE.Vector3();
+function stickControl(dt, lx, ly, rx, ry){
+  if (!free || !ready || grabbed) return;
+  ly = dz(ly); rx = dz(rx); ry = dz(ry);
+  if (!(ly || rx || ry)) return;
+  viewUntil = 0;                                         // o utilizador assume o controlo
+  const h0 = headDistance();                              // rotação livre, sem limites (quaterniões: sem bloqueio nos polos)
+  if (rx) { qS.setFromAxisAngle(UP, rx * CTRL.rotSpeed * dt * DEG); pivot.quaternion.premultiply(qS); }            // direito, esquerda/direita: roda
+  if (ry) { axR.copy(h0.dir).negate().cross(UP).normalize(); qS.setFromAxisAngle(axR, -ry * CTRL.rotSpeed * dt * DEG); pivot.quaternion.premultiply(qS); }  // direito, frente/trás: inclina
+  pivot.quaternion.normalize();
+  if (ly) {                                              // esquerdo, frente = aproxima
+    const h = headDistance(), nd = Math.max(CTRL.distMin, Math.min(CTRL.distMax, h.d + ly * CTRL.moveSpeed * dt));
+    pivot.position.x = h.head.x - h.dir.x * nd; pivot.position.z = h.head.z - h.dir.z * nd;
+  }
+}
+function clampPivot(){                                   // depois de agarrar e largar, volta para dentro dos limites
+  if (!free || grabbed || !ready) return;
+  const h = headDistance(), nd = Math.max(CTRL.distMin, Math.min(CTRL.distMax, h.d));
+  if (Math.abs(nd - h.d) > 1e-4) { pivot.position.x = h.head.x - h.dir.x * nd; pivot.position.z = h.head.z - h.dir.z * nd; }
+}
+function readSticks(){
+  let lx = 0, ly = 0, rx = 0, ry = 0;
+  const s = renderer.xr.isPresenting ? renderer.xr.getSession() : null;
+  if (s) for (const src of s.inputSources) {
+    const gp = src.gamepad; if (!gp) continue;
+    const a = gp.axes, ix = a.length >= 4 ? 2 : 0, iy = a.length >= 4 ? 3 : 1;
+    if (src.handedness === 'left') { lx = a[ix] || 0; ly = a[iy] || 0; } else if (src.handedness === 'right') { rx = a[ix] || 0; ry = a[iy] || 0; }
+  }
+  else { ly = (keys.s ? 1 : 0) - (keys.w ? 1 : 0); rx = (keys.d ? 1 : 0) - (keys.a ? 1 : 0); ry = (keys.f ? 1 : 0) - (keys.r ? 1 : 0); }
+  return [lx, ly, rx, ry];
+}
+
+/* ------------------------- locomoção (opcional) ------------------------- */
+let snapReady = true;
+function locomote(dt){
+  if (!LOCOMOTION.enabled) return;
+  const session = renderer.xr.getSession(); if (!session) return;
+  for (const src of session.inputSources) {
+    const gp = src.gamepad; if (!gp || gp.axes.length < 4) continue;
+    const x = gp.axes[2], y = gp.axes[3], dz = LOCOMOTION.deadzone;
+    if (src.handedness === 'left' && Math.hypot(x, y) > dz) {
+      const yaw = new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()), 'YXZ').y;
+      const dir = new THREE.Vector3(x, 0, y).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      rig.position.addScaledVector(dir, LOCOMOTION.speed * dt);
+    }
+    if (src.handedness === 'right') {
+      if (Math.abs(x) > 0.7 && snapReady) { rig.rotation.y -= Math.sign(x) * LOCOMOTION.snapTurnDeg * DEG; snapReady = false; }
+      else if (Math.abs(x) < 0.3) snapReady = true;
+    }
+  }
+}
+
+/* ------------------------- ciclo de desenho ------------------------- */
+const clock = new THREE.Clock(), qA = new THREE.Quaternion(), eA = new THREE.Euler(), vA = new THREE.Vector3();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (mixer) mixer.update(dt);
+  if (ready && !grabbed && performance.now() < viewUntil) {
+    const v = viewTarget, k = 1 - Math.exp(-dt * 4);
+    eA.set(v.rot[0] * DEG, v.rot[1] * DEG, v.rot[2] * DEG, 'YXZ'); qA.setFromEuler(eA);
+    pivot.quaternion.slerp(qA, k);
+    pivot.position.lerp(vA.set(PIVOT_POS[0] + v.off[0], PIVOT_POS[1] + v.off[1], PIVOT_POS[2] + v.off[2]), k);
+    pivot.scale.setScalar(pivot.scale.x + (v.sc - pivot.scale.x) * k);
+  }
+  if (renderer.xr.isPresenting) {
+    let hovered = null;
+    controllers.forEach(c => {
+      rayFrom(c);
+      const hit = raycaster.intersectObjects(pickables(), false)[0] || null;
+      c.userData.line.scale.z = hit ? Math.max(0.05, hit.distance) : 2.5;
+      const id = applyHover(hit); if (id) hovered = id;
+    });
+    setHover(hovered);
+    locomote(dt);
+  } else if (PREVIEW) controls.update();
+  gripUpdate(); lastSticks = readSticks(); stickControl(dt, ...lastSticks); clampPivot();
+  if (DEBUG && performance.now() - dbgT > 150) { dbgT = performance.now(); drawPanel(); }
+  if (renderer.xr.isPresenting || PREVIEW) renderer.render(scene, camera);
+});
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+drawPanel();
+setLoad(2);
+loadModel();
+
+/* ajuda para testes automáticos */
+window.__vr = {get step(){return step}, get free(){return free}, get ready(){return ready}, get animMode(){return animMode},
+  panel, pivot, camera, rig, hotspots, activate, buttons: () => buttons, renderer, controllers, stickControl, headDistance, CTRL};
+</script>
+</body>
+</html>
