@@ -68,9 +68,10 @@ import {toCreasedNormals} from 'three/addons/utils/BufferGeometryUtils.js';
 const MODEL_URL = './model/pseudoscorpion.fbx';
 const ORIENT_Y = 180;          // graus: roda o modelo para a frente ficar virada para quem vê
 const MODEL_SIZE = 0.7;        // metros (maior lado do modelo em VR). Mais alto = modelo maior
-const PIVOT_POS = [0, 1.25, -0.65];  // onde o modelo flutua (x, altura, distância à frente)
-const PANEL_POS = [0.8, 1.22, -0.72];
+const PIVOT_POS = [0, 1.45, -0.65];  // onde o modelo flutua (x, altura, distância à frente)
+const PANEL_POS = [1.1, 1.42, -0.8];    // painel de texto: mais à direita, para o foco ficar no modelo
 const ANIM_FPS = 24, ANIM_REST = [0, 10], ANIM_TRANS = [10, 30], ANIM_LOOP = [30, 211];
+const ANIM_WALK_START = [256, 260], ANIM_WALK_LOOP = [260, 300], ANIM_WALK_SPEED = 0.8;   // marcha
 const ANIM_TRIGGER_STEP = 1, ANIM_FADE = 0.5, ANIM_FADE_OUT = 1.8, ANIM_TRANS_SPEED = 0.65;
 const LEG_RED = '#802813', LEG_ORANGE = '#d68c3f', LEG_INNER = '#9f2813';
 /* Aspeto do corpo e das patas: igual ao do index.html (brilho, verniz, contraste, patas em vidro) */
@@ -78,8 +79,9 @@ const ROUGHNESS = 0.32, CLEARCOAT = 0.2, CLEARCOAT_ROUGHNESS = 0.22, ENV_INTENSI
 const BODY_CONTRAST = 1.2, FANG_CONTRAST = 1.7, FANG_DARKEN = 0.8, FANG_MATCH = /fang|presa|chel|quel/i;
 const SMOOTH_ANGLE = 110;           // suavização das arestas (0 = desligada)
 const LEG_TRANSMISSION = 0.62, LEG_GLASS_ROUGHNESS = 0.32, LEG_GLASS_CLEARCOAT = 0.2, LEG_AMBER = '#e5a750';
-const LEG_GLASS = !new URLSearchParams(location.search).has('semi');   // ?semi = vidro simples (sem transmissão), se a VR ficar lenta
-const RENDER_SCALE = 1.25;          // nitidez em VR (1 = normal; 1.4 = mais nítido e mais pesado)
+const LEG_OPACITY = 0.72;           // transparência das patas (1 = opaco)
+const LEG_GLASS = new URLSearchParams(location.search).has('glass');   // ?glass = vidro por transmissão (como no index.html; pode não funcionar em alguns visores)
+const RENDER_SCALE = 1.5;           // nitidez em VR (1 = normal; 1.4 = mais nítido e mais pesado)
 const LEG_SPREAD = 0.98, LEG_INNER_STRENGTH = 0.72, LEG_INNER_REACH = 0.4;
 /* Pinças (pedipalpos): vermelho mais visível; as restantes patas ficam como estavam */
 const PINCER_RED = '#7a320a';     // cor do vermelho das pinças (mude só o que está entre aspas)
@@ -192,7 +194,7 @@ const modelGroup = new THREE.Group();     // modelo normalizado (tamanho e centr
 pivot.add(modelGroup);
 
 /* ------------------------- estado ------------------------- */
-let step = 0, free = false, animOn = true, numbers = true, hoverBtn = null, grabbed = false;
+let step = 0, free = false, walkOn = false, animOn = true, numbers = true, hoverBtn = null, grabbed = false;
 let mixer = null, acts = null, animMode = 'rest', ready = false;
 let viewTarget = {rot: [35, -30, 0], off: [0, 0, 0], sc: 1}, viewUntil = 0;
 const hotspots = [];
@@ -204,7 +206,7 @@ const ctx = pc.getContext('2d');
 const panelTex = new THREE.CanvasTexture(pc);
 panelTex.colorSpace = THREE.SRGBColorSpace; panelTex.anisotropy = 8;
 const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9 * PH / PW), new THREE.MeshBasicMaterial({map: panelTex, toneMapped: false}));
-panel.position.set(...PANEL_POS); panel.rotation.y = -0.5;
+panel.position.set(...PANEL_POS); panel.rotation.y = -0.6; panel.scale.setScalar(0.9);
 scene.add(panel);
 const FONT = 'system-ui,"Segoe UI",Roboto,Arial,sans-serif';
 let buttons = [], lastSticks = [0, 0, 0, 0], dbgT = 0;
@@ -248,9 +250,10 @@ function drawPanel(){
 
   buttons = [];
   if (free) {
-    for (let i = 0; i < 4; i++) addBtn('view' + i, VIEW_NAMES[i], 36 + i * 154, 690, 146, 64, {});
-    addBtn('num', numbers ? 'Ocultar números' : 'Mostrar números', 664, 690, 160, 64, {on: numbers});
-    addBtn('anim', animOn ? 'Animação: ligada' : 'Animação: desligada', 832, 690, 156, 64, {on: animOn});
+    for (let i = 0; i < 4; i++) addBtn('view' + i, VIEW_NAMES[i], 36 + i * 138, 690, 134, 64, {});
+    addBtn('num', numbers ? 'Ocultar números' : 'Mostrar números', 596, 690, 128, 64, {on: numbers});
+    addBtn('anim', animOn && !walkOn ? 'Animação: ligada' : 'Animação: desligada', 732, 690, 128, 64, {on: animOn && !walkOn});
+    if (acts && acts.wloop) addBtn('walk', walkOn ? 'Marcha: ligada' : 'Marcha: desligada', 868, 690, 120, 64, {on: walkOn});
   }
   addBtn('prev', '‹ Anterior', 36, 782, 250, 80, {enabled: step > 0});
   addBtn('next', (last && !free) ? 'Explorar livremente' : 'Seguinte ›', 640, 782, 348, 80, {enabled: !(last && free), primary: true});
@@ -283,22 +286,26 @@ function buttonAt(uv){
 function setView(i){ const v = STEPS[Math.max(0, Math.min(STEPS.length - 1, i))].v; viewTarget = v; viewUntil = performance.now() + 3000; }
 function syncAnim(){
   if (!mixer) return;
-  const quer = free ? animOn : step >= ANIM_TRIGGER_STEP;
-  if (quer && animMode !== 'anim') {
-    animMode = 'anim'; acts.rest.fadeOut(ANIM_FADE); acts.loop.stop();
-    acts.trans.timeScale = ANIM_TRANS_SPEED; acts.trans.reset().fadeIn(ANIM_FADE).play();
-  } else if (!quer && animMode !== 'rest') {
-    animMode = 'rest';
-    [acts.trans, acts.loop].forEach(a => { if (a.isRunning()) { a.fadeOut(ANIM_FADE_OUT); a.halt(ANIM_FADE_OUT); } });
+  const want = (walkOn && acts.wloop) ? 'walk' : ((free ? animOn : step >= ANIM_TRIGGER_STEP) ? 'anim' : 'rest');
+  if (want === animMode) return;
+  animMode = want;
+  if (want === 'rest') {
+    [acts.trans, acts.loop, acts.wstart, acts.wloop].forEach(a => { if (a && a.isRunning()) { a.fadeOut(ANIM_FADE_OUT); a.halt(ANIM_FADE_OUT); } });
     acts.rest.reset().fadeIn(ANIM_FADE_OUT).play();
+    return;
   }
+  [acts.rest, acts.trans, acts.loop, acts.wstart, acts.wloop].forEach(a => { if (a && a.isRunning()) a.fadeOut(ANIM_FADE); });
+  if (want === 'anim') { acts.loop.stop(); acts.trans.timeScale = ANIM_TRANS_SPEED; acts.trans.reset().fadeIn(ANIM_FADE).play(); }
+  else { acts.wloop.stop(); acts.wstart.timeScale = ANIM_WALK_SPEED; acts.wstart.reset().fadeIn(ANIM_FADE).play(); }
 }
 function activate(id){
+  hideTips();
   if (id === 'next') { if (step < STEPS.length - 1) step++; else if (!free) free = true; if (!free) setView(step); }
   else if (id === 'prev') { if (step > 0) step--; if (!free) setView(step); }
   else if (id.startsWith('view')) setView(+id.slice(4));
   else if (id === 'num') { numbers = !numbers; hotspots.forEach(h => h.group.visible = numbers); }
-  else if (id === 'anim') animOn = !animOn;
+  else if (id === 'anim') { animOn = !animOn; walkOn = false; }
+  else if (id === 'walk') { walkOn = !walkOn; if (walkOn) animOn = true; }
   syncAnim(); drawPanel();
 }
 
@@ -334,8 +341,14 @@ function setupAnim(obj){
           loop: mixer.clipAction(sampleTracks(clip, 'loop', ANIM_LOOP[0], ANIM_LOOP[1], 'loop'))};
   [acts.rest, acts.trans].forEach(a => { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; });
   acts.loop.setLoop(THREE.LoopRepeat, Infinity);
+  if (Math.round(clip.duration * ANIM_FPS) >= ANIM_WALK_LOOP[1]) {
+    acts.wstart = mixer.clipAction(sampleTracks(clip, 'wstart', ANIM_WALK_START[0], ANIM_WALK_START[1], 'range'));
+    acts.wloop = mixer.clipAction(sampleTracks(clip, 'wloop', ANIM_WALK_LOOP[0], ANIM_WALK_LOOP[1], 'loop'));
+    acts.wstart.setLoop(THREE.LoopOnce, 1); acts.wstart.clampWhenFinished = true; acts.wloop.setLoop(THREE.LoopRepeat, Infinity);
+  } else console.warn('O FBX acaba antes do frame ' + ANIM_WALK_LOOP[1] + ': a marcha não está disponível.');
   mixer.addEventListener('finished', e => {
     if (e.action === acts.trans && animMode === 'anim') { acts.loop.timeScale = 1; acts.loop.reset().fadeIn(0.15).play(); acts.trans.fadeOut(0.15); }
+    if (acts.wstart && e.action === acts.wstart && animMode === 'walk') { acts.wloop.timeScale = ANIM_WALK_SPEED; acts.wloop.reset().fadeIn(0.15).play(); acts.wstart.fadeOut(0.15); }
   });
   acts.rest.play();
 }
@@ -362,7 +375,7 @@ function legMaterial(){
   const p = {vertexColors: true, color: new THREE.Color().setScalar(DIFFUSE), roughness: LEG_GLASS_ROUGHNESS, metalness: 0, side: THREE.DoubleSide,
     specularIntensity: 0.6, clearcoat: LEG_GLASS_CLEARCOAT, clearcoatRoughness: 0.22, envMapIntensity: 1.0};
   if (LEG_GLASS) Object.assign(p, {transmission: LEG_TRANSMISSION, thickness: 0.06, ior: 1.45, attenuationColor: new THREE.Color(LEG_AMBER), attenuationDistance: 0.12});
-  else Object.assign(p, {transparent: true, opacity: 0.8});
+  else Object.assign(p, {transparent: true, opacity: LEG_OPACITY, depthWrite: false});
   return new THREE.MeshPhysicalMaterial(p);
 }
 function colorLegs(meshes){
@@ -478,11 +491,9 @@ raycaster.camera = camera;
 const rayMat = new THREE.LineBasicMaterial({color: 0xd8c9b8});
 function pickables(){ return [panel, ...hotspots.filter(h => h.group.visible).map(h => h.hit)]; }
 function rayFrom(c){ tmpM.identity().extractRotation(c.matrixWorld); raycaster.ray.origin.setFromMatrixPosition(c.matrixWorld); raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tmpM); }
-function applyHover(hit){
-  let id = null; hotspots.forEach(h => h.tip.visible = false);
-  if (hit) { if (hit.object === panel && hit.uv) { const b = buttonAt(hit.uv); id = b ? b.id : null; } else if (hit.object.userData.hot) hit.object.userData.hot.tip.visible = true; }
-  return id;
-}
+/* sem hovers: nada muda ao apontar; os textos só aparecem/desaparecem ao carregar no gatilho */
+function applyHover(hit){ return null; }
+function hideTips(){ hotspots.forEach(h => h.tip.visible = false); }
 function setHover(id){ if (id !== hoverBtn) { hoverBtn = id; drawPanel(); } }
 
 /* grip: só RODA o modelo (a rotação da mão passa para o modelo; a posição não muda) */
@@ -494,7 +505,12 @@ for (let i = 0; i < 2; i++) {
   const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]);
   const line = new THREE.Line(geo, rayMat); line.scale.z = 2.5; c.add(line); c.userData.line = line;
   c.add(new THREE.Mesh(new THREE.SphereGeometry(0.02, 16, 16), new THREE.MeshStandardMaterial({color: 0xa86a37, roughness: 0.5})));
-  c.addEventListener('selectstart', () => { rayFrom(c); const h = raycaster.intersectObjects([panel], false)[0]; if (h && h.uv) { const b = buttonAt(h.uv); if (b && b.enabled) activate(b.id); } });
+  c.addEventListener('selectstart', () => {
+    rayFrom(c); const h = raycaster.intersectObjects(pickables(), false)[0];
+    if (!h) { hideTips(); return; }
+    if (h.object === panel) { if (h.uv) { const b = buttonAt(h.uv); if (b && b.enabled) activate(b.id); } }
+    else if (h.object.userData.hot) { const t = h.object.userData.hot.tip, was = t.visible; hideTips(); t.visible = !was; }
+  });
   c.addEventListener('squeezestart', () => { if (!free || grabbed) return; grabbed = true; viewUntil = 0; c.userData.holding = true; gripC = c; c.getWorldQuaternion(gripQ0); pivQ0.copy(pivot.quaternion); });
   c.addEventListener('squeezeend', () => { if (!c.userData.holding) return; c.userData.holding = false; grabbed = false; gripC = null; });
   controllers.push(c);
