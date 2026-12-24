@@ -29,6 +29,9 @@ canvas{display:block}
 #VRButton.hold{display:none!important}
 #ajuda{position:fixed;left:14px;bottom:14px;z-index:5;font-size:13px;color:var(--mut);background:rgba(32,24,19,.8);border:1px solid var(--line);border-radius:8px;padding:8px 12px;max-width:min(460px,60vw);line-height:1.45}
 #ajuda.off{display:none}
+#startPhone{margin-top:16px;font:600 19px system-ui,sans-serif;padding:14px 40px;border:0;border-radius:12px;background:var(--cobre);color:#fff;cursor:pointer}
+#recenter{position:fixed;top:12px;right:12px;z-index:7;font:600 14px system-ui,sans-serif;padding:9px 14px;border:1px solid var(--cobre);border-radius:10px;background:rgba(32,24,19,.85);color:var(--tx)}
+#recenter.off{display:none}
 </style>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
@@ -43,6 +46,7 @@ canvas{display:block}
   <p id="pronto" class="off"></p>
   <a id="goGruta" href="gruta.html">Explorar a gruta ›<small>protótipo de exploração em VR ou no telemóvel</small></a>
 </div></div>
+<button id="recenter" class="off">↻ Centrar vista</button>
 <div id="ajuda" class="off">Modo de pré-visualização. Arraste para olhar à volta. W/S aproxima, A/D roda, R/F inclina (depois de "Explorar livremente").</div>
 <noscript>É preciso JavaScript.</noscript>
 
@@ -87,7 +91,7 @@ const SMOOTH_ANGLE = 110;           // suavização das arestas (0 = desligada)
 const LEG_TRANSMISSION = 0.62, LEG_GLASS_ROUGHNESS = 0.32, LEG_GLASS_CLEARCOAT = 0.2, LEG_AMBER = '#e5a750';
 const LEG_DEPTH_PRE = !new URLSearchParams(location.search).has('inside');   // true = vidro limpo: só se vê a superfície da frente das patas (sem buracos nem peças interiores). ?inside = mostra também o interior (mais ruído visual)
 const LEG_OPACITY = 0.8;           // transparência das patas (1 = opaco)
-const LEG_GLASS = new URLSearchParams(location.search).has('glass');   // ?glass = vidro por transmissão (como no index.html; pode não funcionar em alguns visores)
+const LEG_GLASS = new URLSearchParams(location.search).has('glass');   // ?glass = vidro por transmissão (como no index.html; para testar: pode não funcionar em alguns visores). Sem ?glass: transparência simples
 const RENDER_SCALE = 1.5;           // nitidez em VR (1 = normal; 1.4 = mais nítido e mais pesado)
 const LEG_SPREAD = 0.98, LEG_INNER_STRENGTH = 0.72, LEG_INNER_REACH = 0.4;
 /* Pinças (pedipalpos): vermelho mais visível; as restantes patas ficam como estavam */
@@ -108,7 +112,9 @@ const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
 const LITE = Q.has('lite');
 const DEBUG = Q.has('debug');       // mostra no painel os valores dos joysticks (para testar com o emulador)
-const PREVIEW = Q.has('preview');   // mostra o modelo também fora de VR (só para testes)
+const PREVIEW = Q.has('preview');
+/* modo telemóvel: o telemóvel faz de visor (giroscópio): mexe-se o telemóvel para olhar à volta. ?phone força-o noutros aparelhos */
+const PHONE = Q.has('phone') || (!PREVIEW && !!(window.matchMedia && matchMedia('(pointer:coarse)').matches) && !/Oculus|Quest/i.test(navigator.userAgent));   // mostra o modelo também fora de VR (só para testes)
 const DEG = Math.PI / 180;
 window.__vrStarted = true;
 
@@ -147,6 +153,7 @@ function showReady(){
   window.__vrOk = true;
   $('loadBox').classList.add('off');
   const p = $('pronto'); p.classList.remove('off');
+  if (PHONE) { p.innerHTML = 'Modelo pronto. Segure o telemóvel e mexa-o para olhar à volta.<br><small>Toque nos botões · dois dedos para zoom · um dedo roda o modelo (depois de «Explorar livremente»)</small><br><button id="startPhone">Começar</button>'; $('startPhone').onclick = startPhone; return; }
   const vr = navigator.xr && navigator.xr.isSessionSupported ? navigator.xr.isSessionSupported('immersive-vr') : Promise.resolve(false);
   vr.then(ok => {
     if (ok) { p.innerHTML = 'Modelo pronto. Coloque o visor e carregue em <b style="display:inline">Entrar em VR</b>.'; const b = $('VRButton'); if (b) b.classList.remove('hold'); }
@@ -686,6 +693,46 @@ addEventListener('keydown', e => {
   else if (free && '1234'.includes(e.key) && e.key.length === 1) activate('view' + (+e.key - 1));
 });
 
+/* ------------------------- telemóvel: giroscópio, toque e zoom ------------------------- */
+let phoneOn = false, gyroOk = false, gyroYaw0 = null, gyroRecentre = false, zoomK = 1, phYaw = 0, phPitch = 0, fovNow = 0;
+const gQ = new THREE.Quaternion(), gQ1 = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2), gQ0 = new THREE.Quaternion(), gE = new THREE.Euler(), gZ = new THREE.Vector3(0, 0, 1), gDev = {a: 0, b: 0, g: 0};
+function onGyro(e){ if (e.alpha == null && e.beta == null) return; gDev.a = (e.alpha || 0) * DEG; gDev.b = (e.beta || 0) * DEG; gDev.g = (e.gamma || 0) * DEG; gyroOk = true; }
+async function startPhone(){
+  try { if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') { const r = await DeviceOrientationEvent.requestPermission(); if (r !== 'granted') console.warn('Sem permissão para o sensor de movimento: arraste para olhar à volta.'); } } catch (e) { console.warn(e); }
+  addEventListener('deviceorientation', onGyro);
+  phoneOn = true; controls.enabled = false; $('lobby').classList.add('off'); $('recenter').classList.remove('off');
+  rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); camera.position.set(0, 1.6, 0);
+  try { const el = document.documentElement, rf = el.requestFullscreen || el.webkitRequestFullscreen; if (rf) { const r = rf.call(el); if (r && r.catch) r.catch(() => {}); } } catch (e) {}
+}
+$('recenter').addEventListener('click', () => { gyroRecentre = true; phYaw = 0; phPitch = 0; });
+function phoneCamera(){
+  if (gyroOk) {                                                   // orientação do telemóvel -> câmara (o modelo fica à frente no início e ao premir "Centrar vista")
+    gE.set(gDev.b, gDev.a, -gDev.g, 'YXZ'); gQ.setFromEuler(gE); gQ.multiply(gQ1);
+    gQ.multiply(gQ0.setFromAxisAngle(gZ, -((screen.orientation && screen.orientation.angle) || window.orientation || 0) * DEG));
+    gE.setFromQuaternion(gQ, 'YXZ'); if (gyroYaw0 === null || gyroRecentre) { gyroYaw0 = gE.y; gyroRecentre = false; }
+    camera.quaternion.copy(gQ0.setFromAxisAngle(UP, -gyroYaw0)).multiply(gQ);
+  } else camera.rotation.set(phPitch, phYaw, 0, 'YXZ');            // sem sensor (ou sem permissão): arrastar para olhar
+  const base = innerWidth < innerHeight ? 75 : 50, f = 2 * Math.atan(Math.tan(base * DEG / 2) / zoomK) / DEG;
+  if (Math.abs(f - fovNow) > 0.01) { fovNow = camera.fov = f; camera.updateProjectionMatrix(); }
+}
+{
+  const cv = renderer.domElement, PT = new Map(); let pinch0 = null;
+  cv.addEventListener('pointerdown', e => { if (!phoneOn) return; PT.set(e.pointerId, {x: e.clientX, y: e.clientY}); if (PT.size === 2) { const [a, b] = [...PT.values()]; pinch0 = {d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: zoomK}; down = null; } });
+  cv.addEventListener('pointermove', e => {
+    if (!phoneOn) return; const p = PT.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (PT.size >= 2 && pinch0) { const [a, b] = [...PT.values()]; zoomK = Math.max(1, Math.min(4, pinch0.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch0.d)); }      // dois dedos: zoom
+    else if (PT.size === 1) {
+      if (!gyroOk) { phYaw -= dx * 0.005; phPitch = Math.max(-1.4, Math.min(1.4, phPitch - dy * 0.005)); }
+      else if (free && ready && Math.hypot(dx, dy) > 0) {                                                                    // um dedo: roda o modelo (exploração livre)
+        viewUntil = 0; const h0 = headDistance(); qS.setFromAxisAngle(UP, dx * 0.008); pivot.quaternion.premultiply(qS);
+        axR.copy(h0.dir).negate().cross(UP).normalize(); qS.setFromAxisAngle(axR, dy * 0.008); pivot.quaternion.premultiply(qS); pivot.quaternion.normalize();
+      }
+    }
+  });
+  const end = e => { PT.delete(e.pointerId); if (PT.size < 2) pinch0 = null; };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+}
+
 /* ------------------------- VR: entrar e sair ------------------------- */
 document.body.appendChild(VRButton.createButton(renderer));
 const vrBtn = document.getElementById('VRButton');
@@ -782,6 +829,7 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
   if (mixer) mixer.update(dt);
   fitToUser();
+  if (phoneOn && !renderer.xr.isPresenting) phoneCamera();
   pivot.position.copy(basePos);
   if (ready && !grabbed && performance.now() < viewUntil) {
     const v = viewTarget, k = 1 - Math.exp(-dt * viewRate);
@@ -801,11 +849,11 @@ renderer.setAnimationLoop(() => {
     });
     setHover(hovered);
     locomote(dt);
-  } else if (PREVIEW) controls.update();
+  } else if (PREVIEW && !phoneOn) controls.update();
   bar.visible = free && ready && !infoOpen;                // barra flutuante só na exploração livre
   guarded(gripUpdate); lastSticks = readSticks(); guarded(() => stickControl(dt, ...lastSticks)); clampPivot(); basePos.copy(pivot.position);
   if (DEBUG && performance.now() - dbgT > 150) { dbgT = performance.now(); drawPanel(); }
-  if (renderer.xr.isPresenting || PREVIEW) renderer.render(scene, camera);
+  if (renderer.xr.isPresenting || PREVIEW || phoneOn) renderer.render(scene, camera);
 });
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
@@ -814,7 +862,7 @@ setLoad(2);
 loadModel();
 
 /* ajuda para testes automáticos */
-window.__vr = {get reach(){return reach}, dMin,bar, raycaster, aimKey, get barButtons(){return barButtons},get step(){return step}, get free(){return free}, get ready(){return ready}, get animMode(){return animMode},
+window.__vr = {phone: () => ({phoneOn, gyroOk, zoomK, fov: camera.fov}), startPhone, get reach(){return reach}, dMin,bar, raycaster, aimKey, get barButtons(){return barButtons},get step(){return step}, get free(){return free}, get ready(){return ready}, get animMode(){return animMode},
   panel, pivot, camera, rig, hotspots, activate, buttons: () => buttons, renderer, controllers, stickControl, headDistance, CTRL, clearance, basePos, get colPts(){return colPts}, get viewUntil(){return viewUntil}};
 </script>
 </body>
