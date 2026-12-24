@@ -25,6 +25,25 @@ canvas{display:block}
 #VRButton.hold{display:none!important}
 #ajuda{position:fixed;left:14px;bottom:14px;z-index:5;font-size:13px;color:var(--mut);background:rgba(32,24,19,.8);border:1px solid var(--line);border-radius:8px;padding:8px 12px;max-width:min(520px,70vw);line-height:1.45}
 #ajuda.off{display:none}
+body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+canvas{touch-action:none}
+#startTouch{margin-top:16px;font:600 19px system-ui,sans-serif;padding:14px 40px;border:0;border-radius:12px;background:var(--cobre);color:#fff;cursor:pointer}
+#tui{position:fixed;top:0;left:0;right:0;bottom:0;z-index:6;pointer-events:none}
+#tui.off{display:none}
+#jBase{position:absolute;width:124px;height:124px;margin:-62px 0 0 -62px;border-radius:50%;border:2px solid rgba(239,230,220,.28);background:rgba(239,230,220,.05);opacity:.7;transition:opacity .2s}
+#jBase.act{opacity:1;background:rgba(239,230,220,.1)}
+#jKnob{position:absolute;left:50%;top:50%;width:54px;height:54px;border-radius:50%;background:rgba(168,106,55,.78);border:2px solid rgba(239,230,220,.5);transform:translate(-50%,-50%)}
+#lensBtn{position:absolute;right:max(24px,5vw);bottom:max(24px,10vh);width:112px;height:112px;border-radius:50%;border:2px dashed rgba(239,230,220,.32);display:grid;place-items:center;text-align:center;font:13px/1.3 system-ui,sans-serif;color:rgba(239,230,220,.65);transition:opacity .4s,border-color .15s}
+#lensBtn.used{opacity:.3}
+#lensBtn.on{opacity:1;border-style:solid;border-color:rgba(229,154,74,.95);color:#fff}
+#rot{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:7;pointer-events:none;background:rgba(32,24,19,.88);border:1px solid var(--cobre);border-radius:10px;padding:9px 16px;font-size:14px;color:var(--tx);text-align:center}
+#rot.off{display:none}
+#cnt{position:fixed;top:10px;left:12px;z-index:6;pointer-events:none;background:rgba(32,24,19,.88);border:1px solid var(--cobre);border-radius:12px;padding:7px 14px 8px;font-family:system-ui,sans-serif;color:var(--tx);visibility:hidden}
+#cnt small{display:block;font-size:11px;color:var(--mut)}
+#cnt b{font-size:26px;font-weight:700;margin-right:10px}
+#cnt i{display:inline-block;width:11px;height:11px;border-radius:50%;background:#3b2e24;margin-left:5px}
+#cnt i.on{background:#e59a4a}
+#cnt.off{display:none}
 </style>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
@@ -37,7 +56,10 @@ canvas{display:block}
   <div id="loadBox"><b id="loadT">A carregar…</b><div class="pbar"><i id="loadBar"></i></div><small id="loadP">0 %</small></div>
   <p id="pronto" class="off"></p>
 </div></div>
-<div id="ajuda" class="off">Pré-visualização: arraste o rato para olhar à volta, W/A/S/D para andar. Segure ESPAÇO para levantar a lupa à frente dos olhos e aponte ao animal.</div>
+<div id="ajuda" class="off">Pré-visualização: arraste o rato para olhar à volta, W/A/S/D para andar. Segure ESPAÇO para ver a lupa e aponte ao animal.</div>
+<div id="tui" class="off"><div id="jBase"><div id="jKnob"></div></div><div id="lensBtn">segure aqui<br>para a lupa</div></div>
+<div id="cnt" class="off"><small>Encontrados</small><b id="cntN">0 / 3</b><i></i><i></i><i></i></div>
+<div id="rot" class="off">Rode o telemóvel para a horizontal</div>
 <noscript>É preciso JavaScript.</noscript>
 
 <script>
@@ -69,7 +91,7 @@ const ORIENT_Y = 180, MODEL_SIZE = 0.7;
 const ANIMAL_SIZE = 0.05;        // metros. O real mede ~0,002 m; aqui está ampliado para o protótipo (a lupa mostra o resto)
 const ANIMAL_SPEED = 0.045;      // m/s ao longo do percurso na rocha
 /* lupa */
-const LENS = {radius: 0.1, zoom: 6, offset: 0.16, res: 512, focusFrac: 0.9, focusTime: 4.0, maxDist: 3.4,
+const LENS = {radius: 0.1, zoom: 6, offset: 0.16, res: 512, focusFrac: 0.9, focusTime: 3.0, maxDist: 3.4,
               raiseDist: 0.46, lowerDist: 0.62, raiseAngle: 38, lowerAngle: 55};   // a lupa só aparece quando a mão a levanta para perto e à frente dos olhos
 /* movimento (joystick esquerdo anda, direito roda aos saltos) */
 const MOVE = {speed: 1.5, snapDeg: 30, dead: 0.2, bodyR: 0.28};
@@ -82,6 +104,7 @@ const GRIP_SENS = 9;
 const GRIP_ENABLED = false;                            // grip desligado por agora (um teste mostrou o modelo a rodar sem parar); só os joysticks rodam o modelo
 const INSP_DIST = 1.0, INSP_DROP = 0.25;               // o modelo flutua a 1 m à frente e 25 cm abaixo dos olhos (funciona sentado ou de pé)
 const AUDIO_VOLUME = 1.0;
+const FOCUS_GRACE = 0.3;                                // segundos que se pode perder o animal na lupa sem falhar (a mão treme)
 const AMBIENT_DRIPS = false;                           // pingos de água ao longe (desligados: o som agudo distraía)                              // 0 = sem som
 /* aspeto do modelo (igual ao vr.html) */
 const ANIM_FPS = 24, ANIM_REST = [0, 10], ANIM_TRANS = [10, 30], ANIM_LOOP = [30, 211];
@@ -95,6 +118,8 @@ const LEG_GLASS_ROUGHNESS = 0.32, LEG_GLASS_CLEARCOAT = 0.2, LEG_OPACITY = 0.8;
 const LEG_SPREAD = 0.98, LEG_INNER_STRENGTH = 0.72, LEG_INNER_REACH = 0.4;
 const PINCER_RED = '#7a320a', PINCER_SPREAD = 1.5, PINCER_MATCH = /pedipalp|pincher|claw/i;
 const RENDER_SCALE = 1.4;
+/* imagem da lupa (PNG com fundo transparente): procura-se em images/ ao lado deste ficheiro. cx, cy, ri = centro e raio do círculo de vidro, em fração da imagem */
+const LENS_ART = {dirs: ['./images/', './Images/', '../images/', './'], names: ['magnifying glass', 'magnifying_glass', 'magnifying-glass', 'lupa'], exts: ['png', 'webp'], cx: 527 / 1040, cy: 256 / 1024, ri: 213 / 1040, fit: 0.985};
 /* secções da gruta (geradas por código; mais tarde trocam-se pelo scan real) */
 const SECTIONS = [
   {nome: 'Secção 1', seed: 3,  len: 22, A: 3.0, bend: 1.3, zone: -9},
@@ -106,6 +131,8 @@ const SECTIONS = [
 const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
 const PREVIEW = Q.has('preview'), DEBUG = Q.has('debug');
+/* modo de toque (telemóvel/tablet sem VR): joystick à esquerda para andar, dedo à direita para a lupa e para olhar. ?touch força-o no computador */
+const TOUCH = Q.has('touch') || (!PREVIEW && !!(window.matchMedia && matchMedia('(pointer:coarse)').matches) && !/Oculus|Quest/i.test(navigator.userAgent));
 const DEG = Math.PI / 180, UP = new THREE.Vector3(0, 1, 0);
 const FONT = 'system-ui,"Segoe UI",Roboto,Arial,sans-serif';
 window.__gStarted = true;
@@ -116,9 +143,10 @@ function loadError(t, d){ $('loadBox').classList.remove('off'); $('loadT').textC
 function showReady(){
   window.__gOk = true; $('loadBox').classList.add('off');
   const p = $('pronto'); p.classList.remove('off');
+  if (TOUCH) { p.innerHTML = 'Pronto. Use o telemóvel na horizontal.<br><small>Dedo esquerdo: andar · Dedo direito: segure para ver a lupa e arraste para olhar à volta</small><br><button id="startTouch">Começar</button>'; $('startTouch').onclick = startTouch; return; }
   const vr = navigator.xr && navigator.xr.isSessionSupported ? navigator.xr.isSessionSupported('immersive-vr') : Promise.resolve(false);
   vr.then(ok => {
-    if (ok) { p.innerHTML = 'Pronto. Coloque o visor e carregue em <b style="display:inline">Entrar em VR</b>.<br><small>Joystick esquerdo: andar · direito: rodar · lupa na mão direita · lanterna na esquerda</small>'; const b = $('VRButton'); if (b) b.classList.remove('hold'); }
+    if (ok) { p.innerHTML = 'Pronto. Coloque o visor e carregue em <b style="display:inline">Entrar em VR</b>.<br><small>Joystick esquerdo: andar · direito: rodar · gatilho direito: lupa · lanterna na mão esquerda</small>'; const b = $('VRButton'); if (b) b.classList.remove('hold'); }
     else p.textContent = 'Pronto, mas este dispositivo ou browser não suporta VR (WebXR). Abra no browser do visor.';
   }).catch(() => { p.textContent = 'Pronto, mas não foi possível verificar o suporte de VR.'; });
   if (PREVIEW) { $('lobby').classList.add('off'); $('ajuda').classList.remove('off'); }
@@ -196,9 +224,39 @@ function audioInit(){
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)(), g = ctx.createGain(); g.gain.value = 0; g.connect(ctx.destination);
     const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(); o1.type = 'sine'; o2.type = 'triangle'; o1.connect(g); o2.connect(g); o1.start(); o2.start();
-    AU = {ctx, g, o1, o2, nextDrip: ctx.currentTime + 3};
+    AU = {ctx, g, o1, o2, nextDrip: ctx.currentTime + 3, buf: {}, bad: {}, music: null};
+    audioDecode();
   } catch (e) { AU = null; }
 }
+/* ficheiros de som (pasta audio ao lado deste ficheiro; aceita mp3, wav, ogg, m4a...) */
+const AUDIO_DIRS = ['./audio/', './Audio/', '../audio/', './sounds/'], AUDIO_EXT = ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac'];
+const AUDIO_NAMES = {music: 'cave music', d1: 'droplet 1', d2: 'droplet 2', d3: 'droplet 3', found: 'found', s1: 'step (1)', s2: 'step (2)', s3: 'step (3)'};
+const VOL = {music: 0.50, drops: 0.1, found: 1.0, steps: 0.7}, DROP_EVERY = 3, STRIDE = 0.7;       // STRIDE: metros percorridos entre passos       // volumes (0 a 1) e intervalo das gotas, em segundos
+const rawAudio = {}; let audioHint = null, decoding = false;
+async function fetchAudio(name){
+  const combos = []; if (audioHint) combos.push(audioHint);
+  for (const d of AUDIO_DIRS) for (const e of AUDIO_EXT) combos.push([d, e]);
+  for (const [d, e] of combos) { try { const r = await fetch(d + encodeURIComponent(name) + '.' + e); if (r.ok && !/text\/html/.test(r.headers.get('content-type') || '')) { audioHint = [d, e]; return await r.arrayBuffer(); } } catch (err) {} }
+  console.warn('Som não encontrado:', name); return null;
+}
+async function loadAudioFiles(){ for (const k in AUDIO_NAMES) rawAudio[k] = await fetchAudio(AUDIO_NAMES[k]); audioDecode(); }
+async function audioDecode(){
+  if (!AU || decoding) return; decoding = true;
+  try {
+    const pending = () => Object.keys(rawAudio).filter(k => rawAudio[k] && !AU.buf[k] && !AU.bad[k]);
+    for (let k = pending()[0]; k; k = pending()[0]) { try { AU.buf[k] = await AU.ctx.decodeAudioData(rawAudio[k].slice(0)); } catch (e) { AU.bad[k] = true; console.warn('Não foi possível ler o som', k, e); } }
+    startMusic();
+  } finally { decoding = false; }
+}
+function startMusic(){
+  if (!AU || !AU.buf.music || AU.music) return; const c = AU.ctx, s = c.createBufferSource(), g = c.createGain();
+  s.buffer = AU.buf.music; s.loop = true; g.gain.setValueAtTime(0, c.currentTime); g.gain.linearRampToValueAtTime(VOL.music * AUDIO_VOLUME, c.currentTime + 2.5); s.connect(g); g.connect(c.destination); s.start(); AU.music = s;
+}
+/* som de "encontrado": começa quando a lupa está sobre o animal; se a pessoa completar o tempo toca até ao fim, se perder o animal corta logo */
+let foundHold = null;
+function foundStart(){ if (!AU || !AU.buf.found || foundHold) return; const c = AU.ctx, s = c.createBufferSource(), g = c.createGain(); s.buffer = AU.buf.found; g.gain.value = VOL.found * AUDIO_VOLUME; s.connect(g); g.connect(c.destination); s.start(); foundHold = {s, g}; s.onended = () => { if (foundHold && foundHold.s === s) foundHold = null; }; }
+function foundCommit(){ foundHold = null; }                           // deixa o som tocar até ao fim
+function foundCancel(){ if (!foundHold) return; const {s, g} = foundHold, t = AU.ctx.currentTime; foundHold = null; g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0, t, 0.025); try { s.stop(t + 0.12); } catch (e) {} }
 function audioFocus(p, on){
   if (!AU) return; const t = AU.ctx.currentTime, f = 200 + 900 * p * p;
   AU.o1.frequency.setTargetAtTime(f, t, 0.05); AU.o2.frequency.setTargetAtTime(f * 1.5, t, 0.05);
@@ -211,7 +269,19 @@ function blip(f0, f1, dur, vol, type = 'sine', delay = 0){
   o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + dur + 0.05);
 }
 function chime(){ blip(880, 880, 0.9, 0.18); blip(1320, 1320, 1.1, 0.14, 'sine', 0.12); blip(1760, 1760, 1.3, 0.1, 'sine', 0.26); }
-function audioAmbient(){ if (!AMBIENT_DRIPS || !AU || mode === 'inspect') return; const t = AU.ctx.currentTime; if (t > AU.nextDrip) { blip(1500 + Math.random() * 900, 500, 0.12, 0.05); AU.nextDrip = t + 2.5 + Math.random() * 5; } }
+let stepDist = STRIDE * 0.8, stepLast = -1, stepCount = 0;
+function stepSound(){                                                   // um passo (dos 3, à sorte, sem repetir o anterior)
+  if (!AU) return; const ks = ['s1', 's2', 's3'].filter(k => AU.buf[k]); if (!ks.length) return;
+  let k; do { k = ks[Math.floor(Math.random() * ks.length)]; } while (ks.length > 1 && k === stepLast); stepLast = k; stepCount++;
+  const c = AU.ctx, s = c.createBufferSource(), g = c.createGain(); s.buffer = AU.buf[k]; s.playbackRate.value = 0.94 + Math.random() * 0.12; g.gain.value = VOL.steps * (0.85 + Math.random() * 0.15) * AUDIO_VOLUME; s.connect(g); g.connect(c.destination); s.start();
+}
+function audioAmbient(){                                                // uma gota (das 3, à sorte) a cada 3 segundos
+  if (!AU || mode === 'inspect') return; const c = AU.ctx, t = c.currentTime; if (t < AU.nextDrip) return; AU.nextDrip = t + DROP_EVERY;
+  const ks = ['d1', 'd2', 'd3'].filter(k => AU.buf[k]); if (!ks.length) return;
+  const s = c.createBufferSource(), g = c.createGain(); s.buffer = AU.buf[ks[Math.floor(Math.random() * ks.length)]]; s.playbackRate.value = 0.94 + Math.random() * 0.12; g.gain.value = VOL.drops * AUDIO_VOLUME; s.connect(g);
+  if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = Math.random() * 1.6 - 0.8; g.connect(p); p.connect(c.destination); } else g.connect(c.destination);
+  s.start();
+}
 
 /* ------------------------- painéis (canvas -> textura) ------------------------- */
 function rr(c, x, y, w, h, r){ c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
@@ -244,7 +314,7 @@ class UIPanel {
     c.strokeStyle = '#a86a37'; c.lineWidth = 4; rr(c, 2, 2, this.W - 4, this.H - 4, 28); c.stroke();
     c.textBaseline = 'top'; c.textAlign = 'left'; this.draw(this, c); this.tex.needsUpdate = true;
   }
-  hit(uv){ const x = uv.x * this.W, y = (1 - uv.y) * this.H, m = 16; return this.buttons.find(b => x >= b.x - m && x <= b.x + b.w + m && y >= b.y - m && y <= b.y + b.h + m) || null; }
+  hit(uv){ const x = uv.x * this.W, y = (1 - uv.y) * this.H, m = TOUCH ? 30 : 16; return this.buttons.find(b => x >= b.x - m && x <= b.x + b.w + m && y >= b.y - m && y <= b.y + b.h + m) || null; }
   setHover(id){ if (id !== this.hover) { this.hover = id; this.redraw(); } }
 }
 
@@ -261,6 +331,8 @@ let cardState = {fact: 0, n: 1, final: false};
 let focusP = 0, focusLock = 0, animOn = true, walkOn = false, animSaved = true;
 let ready = false, mixer = null, acts = null, animMode = 'rest';
 let viewYaw = 0, viewPitch = 0;
+let touchStarted = false; const TS = {sx: 0, sy: 0, lens: false, stickId: null, lookId: null, map: new Map()};
+const flatOn = () => PREVIEW || (TOUCH && touchStarted);
 
 /* cartão que aparece ao encontrar cada exemplar: uma curiosidade; no 3.º, a opção de ver no inspetor */
 const promptPanel = new UIPanel(1024, 580, 0.6, (P, c) => {
@@ -288,13 +360,14 @@ const inspPanel = new UIPanel(1024, 800, 0.9, (P, c) => {
 });
 inspPanel.mesh.position.set(INSP_ORIGIN.x + 0.65, 1.5, INSP_ORIGIN.z - 0.35); inspPanel.mesh.rotation.y = -1.1; inspPanel.mesh.scale.setScalar(0.75);
 inspPanel.mesh.visible = false; scene.add(inspPanel.mesh);
+if (TOUCH) [promptPanel, inspPanel].forEach(P => { P.mesh.material.depthTest = false; P.mesh.renderOrder = 996; camera.add(P.mesh); });     // no telemóvel os painéis ficam presos ao ecrã e ajustam-se ao tamanho dele
 
 /* painel de ajuda no início de cada secção */
 const signPanel = new UIPanel(1024, 520, 0.8, (P, c) => {
   c.fillStyle = '#a8998a'; c.font = '400 26px ' + FONT; c.fillText('Furnas do Cavalum, Machico (Madeira)', 40, 34);
   c.fillStyle = '#efe6dc'; c.font = '700 54px ' + FONT; c.fillText(SECTIONS[secIdx % SECTIONS.length].nome, 40, 78);
   c.fillStyle = '#c9bbab'; c.font = '400 30px ' + FONT; let y = 168;
-  for (const t of ['Joystick esquerdo: andar. Direito: rodar.', 'Os círculos no chão marcam onde ficar.', 'Os pseudoescorpiões andam no chão, nas paredes', 'e nas rochas. Com a lupa (mão direita), encontre 3.']) { c.fillText(t, 40, y); y += 46; }
+  for (const t of (TOUCH ? ['Dedo esquerdo: andar. Dedo direito: segure', 'para ver a lupa e arraste para olhar à volta.', 'Os círculos no chão marcam onde ficar.', 'Os pseudoescorpiões andam no chão, nas paredes', 'e nas rochas. Com a lupa, encontre 3.'] : ['Joystick esquerdo: andar. Direito: rodar.', 'Os círculos no chão marcam onde ficar.', 'Os pseudoescorpiões andam no chão, nas paredes', 'e nas rochas. Segure o gatilho direito para a lupa.'])) { c.fillText(t, 40, y); y += 46; }
 });
 scene.add(signPanel.mesh);
 
@@ -424,7 +497,7 @@ function loadModel(idx = 0, tried = []){
         if (baseClip && acts) { mx = new THREE.AnimationMixer(m.children[0]); const cl = (acts.wloop || acts.loop).getClip(), ac = mx.clipAction(cl); ac.timeScale = acts.wloop ? ANIM_WALK_SPEED : 1; ac.time = Math.random() * cl.duration; ac.play(); }
         animals.push(mkAnimal(w, mx));
       }
-      ready = true; setLoad(100); buildSection(0); syncAnim(); showReady();
+      ready = true; setLoad(100); buildSection(0); syncAnim(); prewarmLens(); showReady();
     } catch (e) { console.error(e); loadError('Não foi possível preparar o modelo 3D', 'Recarregue a página ou tente noutro browser.'); }
   }, xhr => { if (xhr && xhr.loaded) setLoad(xhr.total ? 60 * Math.min(1, xhr.loaded / xhr.total) : Math.min(55, xhr.loaded / 1048576 * 8), 'A carregar modelo…'); },
   err => {
@@ -513,7 +586,10 @@ function buildSection(i){
   animals.forEach((a, i) => {
     const type = ORDER[(i + secIdx) % 3], side = rnd() < 0.5 ? -1 : 1, az = sec.zMax - S.len * FRAC[i] - 0.2 - rnd() * 0.5;
     let surf = [tube], hit = null;
-    if (type === 'wall') hit = castSurf(surf, new V3(cX(az), 1.05 + rnd() * 0.35, az), new V3(side, 0, 0), 14);
+    const sz = az + 1.0 + rnd() * 0.5, hwS = sec.halfW(sz) * 0.85, sxw = cX(sz) + side * hwS * 0.9;       // local onde ficar (junto à parede, no caso do animal da parede)
+    if (type === 'wall') {                                                                                // altura da parede escolhida para ficar a ~1,7 m dos olhos de quem está no círculo
+      let bs = 1e9; for (let yy = 0.9; yy <= 2.4; yy += 0.15) { const h = castSurf(surf, new V3(cX(az), yy, az), new V3(side, 0, 0), 14); if (!h) continue; const sc = Math.abs(Math.hypot(h.p.x - sxw, h.p.y - 1.6, h.p.z - sz) - 1.7); if (sc < bs) { bs = sc; hit = h; } }
+    }
     else if (type === 'floor') hit = castSurf(surf, new V3(cX(az) + side * sec.halfW(az) * 0.3, 0.9, az), new V3(0, -1, 0), 3);
     else {
       const ax = cX(az) + side * sec.halfW(az) * 0.4, rg = new THREE.IcosahedronGeometry(0.55, 3), rp = rg.attributes.position;
@@ -537,12 +613,18 @@ function buildSection(i){
     a.surf = {pts: P, nr: N, fw: F}; a.R = R; a.t = rnd() * TAU; a.found = false; a.fact = -1; a.first = true; a.type = type; a.walker.visible = true;
     a.hint.copy(t1).multiplyScalar((rnd() - 0.5) * 0.3).addScaledVector(t2, (rnd() - 0.5) * 0.3);
     /* círculo onde ficar */
-    const sz = az + 1.0 + rnd() * 0.5, hwS = sec.halfW(sz) * 0.85, sx0 = hit.p.x + (type === 'wall' ? -side * 1.1 : (rnd() * 2 - 1) * 0.7), sx = Math.min(cX(sz) + hwS, Math.max(cX(sz) - hwS, sx0));
+    /* posição do círculo: perto do animal e livre de rochas/estalagmites (o centro tem de ser alcançável a pé) */
+    const sx0 = type === 'wall' ? sxw : hit.p.x + (rnd() * 2 - 1) * 0.7; let sx = sx0, sz2 = sz;
+    for (let t = 0; t < 60; t++) {
+      const zz = t ? sz + (rnd() * 2 - 1) * 0.05 * t : sz, xx = Math.min(cX(zz) + hwS, Math.max(cX(zz) - hwS, t ? sx0 + (rnd() * 2 - 1) * 0.05 * t : sx0));
+      const clear = colliders.every(o => Math.hypot(xx - o.x, zz - o.z) > o.r + MOVE.bodyR + 0.2), near = type === 'wall' || Math.hypot(xx - hit.p.x, zz - hit.p.z) < 2.3;
+      if (clear && near) { sx = xx; sz2 = zz; break; }
+    }
     /* círculo e disco que seguem o relevo do chão (rasto de raios) e ficam um pouco acima dele, para não "atravessarem" a rocha */
     function discGeo(r0, r1, rings, segs){
       const pos2 = [], id2 = [];
       for (let ri = 0; ri <= rings; ri++) for (let j = 0; j < segs; j++) {
-        const r = r0 + (r1 - r0) * ri / rings, an = TAU * j / segs, x = sx + r * Math.cos(an), z = sz + r * Math.sin(an), h = castSurf([tube], new V3(x, 0.9, z), new V3(0, -1, 0), 2);
+        const r = r0 + (r1 - r0) * ri / rings, an = TAU * j / segs, x = sx + r * Math.cos(an), z = sz2 + r * Math.sin(an), h = castSurf([tube], new V3(x, 0.9, z), new V3(0, -1, 0), 2);
         pos2.push(x, (h ? h.p.y : 0) + 0.045, z);
       }
       for (let ri = 0; ri < rings; ri++) for (let j = 0; j < segs; j++) { const a0 = ri * segs + j, b0 = ri * segs + (j + 1) % segs, c0 = (ri + 1) * segs + j, d0 = (ri + 1) * segs + (j + 1) % segs; id2.push(a0, b0, c0, b0, d0, c0); }
@@ -562,7 +644,7 @@ function buildSection(i){
   portal.position.set(cX(pz), 1.2, pz); portal.userData.z = pz; portal.visible = false; cave.add(portal); portalLight.position.set(cX(pz), 1.3, pz + 0.5); portalLight.intensity = 0;
   sectionDone = false; focusP = 0; focusLock = 0; mode = 'cave'; promptPanel.mesh.visible = false;
   /* sinal de ajuda e posição inicial */
-  const sx = cX(0.4); signPanel.redraw(); signPanel.mesh.position.set(sx, 1.5, -0.55); signPanel.mesh.lookAt(sx, 1.5, 3);
+  const sx = cX(0.4); signPanel.redraw(); signPanel.mesh.position.set(sx, 1.5, -0.55); signPanel.mesh.lookAt(sx, 1.5, 3); signPanel.mesh.scale.setScalar(TOUCH ? 2.1 : 1);
   rig.position.set(cX(1.0), 0, 1.0); rig.rotation.y = 0; viewYaw = 0; viewPitch = 0; if (!renderer.xr.isPresenting) camera.rotation.set(0, 0, 0);
   setEnvLevel(0.4);
 }
@@ -605,6 +687,36 @@ const lensDisc = new THREE.Mesh(new THREE.CircleGeometry(LENS.radius, 48), new T
 const lensRim = new THREE.Mesh(new THREE.TorusGeometry(LENS.radius + 0.004, 0.0065, 10, 56), new THREE.MeshBasicMaterial({color: 0x8a5f2c, fog: false})); lensRim.position.z = 0.001; lensGroup.add(lensRim);
 const ovC = document.createElement('canvas'); ovC.width = ovC.height = 256; const ovX = ovC.getContext('2d'), ovTex = new THREE.CanvasTexture(ovC); ovTex.colorSpace = THREE.SRGBColorSpace;
 const lensOv = new THREE.Mesh(new THREE.CircleGeometry(LENS.radius, 48), new THREE.MeshBasicMaterial({map: ovTex, transparent: true, toneMapped: false, depthWrite: false, fog: false})); lensOv.position.z = 0.002; lensGroup.add(lensOv);
+/* moldura da lupa: imagem (aro e cabo) por cima do vidro ampliado */
+let lensArt = null;
+function loadLensArt(){
+  const urls = []; for (const d of LENS_ART.dirs) for (const n of LENS_ART.names) for (const e of LENS_ART.exts) urls.push(d + encodeURIComponent(n) + '.' + e);
+  const next = i => { if (i >= urls.length) { console.warn('Imagem da lupa não encontrada (images/magnifying glass.png): fica a lupa simples.'); return; } const im = new Image(); im.onload = () => applyLensArt(im); im.onerror = () => next(i + 1); im.src = urls[i]; };
+  next(0);
+}
+function applyLensArt(img){
+  try {
+    const W = img.naturalWidth, H = img.naturalHeight, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(img, 0, 0);
+    const d = x.getImageData(0, 0, W, H), p = d.data, cx = LENS_ART.cx * W, cy = LENS_ART.cy * H, ri = LENS_ART.ri * W;
+    const hole = p[(Math.round(cy) * W + Math.round(cx)) * 4 + 3] > 8;                 // se o interior não for transparente, abre-se o vidro
+    const BASE = 50;                                                                    // cor do aro nas margens (evita o branco do contorno)
+    for (let i = 0, n = W * H; i < n; i++) {
+      const o = i * 4, al = p[o + 3]; let inside = false;
+      if (hole) { const px = i % W, py = (i / W) | 0; inside = Math.hypot(px - cx, py - cy) < ri; }
+      if (inside || al < 128) { p[o] = p[o + 1] = p[o + 2] = BASE; p[o + 3] = 0; continue; }          // fora do aro: transparente, mas com a cor do aro (sem franja branca)
+      p[o + 3] = 255;                                                                   // aro totalmente opaco
+      if (al < 250) { p[o] = p[o + 1] = p[o + 2] = BASE; }                              // pixels do contorno (os brancos) ficam com a cor do aro
+      else { p[o] = p[o] * 0.8 + 4; p[o + 1] = p[o + 1] * 0.8 + 3; p[o + 2] = p[o + 2] * 0.8 + 2; }   // tom da moldura (mais escuro = números mais baixos)
+    }
+    const flip = new Uint8Array(W * H * 4); for (let y = 0; y < H; y++) flip.set(p.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
+    const tex = new THREE.DataTexture(flip, W, H, THREE.RGBAFormat); tex.colorSpace = THREE.SRGBColorSpace; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter; tex.anisotropy = 8; tex.needsUpdate = true;
+    const k = LENS.radius * LENS_ART.fit / ri;                                          // metros por píxel: o aro interior ajusta-se ao vidro
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(W * k, H * k), new THREE.MeshBasicMaterial({map: tex, alphaTest: 0.5, toneMapped: false, fog: false}));
+    m.position.set((W / 2 - cx) * k, -(H / 2 - cy) * k, 0.004); lensGroup.add(m); lensArt = m; lensRim.visible = false;
+    try { renderer.initTexture(tex); } catch (e) {}
+    if (ready) prewarmLens();                                                     // compila o material da moldura e carrega a textura já, não na primeira vez que a lupa aparece
+  } catch (e) { console.warn('Imagem da lupa', e); }
+}
 let ovLast = -1, ovFlash = 0;
 function drawLensOverlay(p, focusing){
   const c = ovX; c.clearRect(0, 0, 256, 256);
@@ -648,6 +760,14 @@ function placeHud(){
   const onHand = renderer.xr.isPresenting && handL, want = onHand ? handL : camera;
   if (hud.mesh.parent !== want) { want.add(hud.mesh); if (onHand) { hud.mesh.position.set(0, 0.04, 0.03); hud.mesh.rotation.set(-1.2, 0, 0); hud.mesh.scale.setScalar(1); } else { hud.mesh.position.set(-0.2, -0.14, -0.5); hud.mesh.rotation.set(0, 0, 0); hud.mesh.scale.setScalar(1.25); } }
   hud.mesh.visible = mode !== 'inspect';
+  if (TOUCH && !onHand) hud.mesh.visible = false;      // no telemóvel o contador é um elemento do ecrã (#cnt)
+}
+/* telemóvel: painéis presos ao ecrã, a ocupar uma fração do campo de visão (cartão ao centro; painel do inspetor à direita) */
+function layoutFlat(){
+  if (!TOUCH) return;
+  const d = 0.6, vh = 2 * d * Math.tan(camera.fov * DEG / 2), vw = vh * camera.aspect;
+  if (mode === 'prompt') { const w0 = 0.6, h0 = w0 * 580 / 1024, s = Math.min(0.9 * vw / w0, 0.86 * vh / h0, 1.6); promptPanel.mesh.position.set(0, 0, -d); promptPanel.mesh.rotation.set(0, 0, 0); promptPanel.mesh.scale.setScalar(s); }
+  else if (mode === 'inspect') { const w0 = 0.9, h0 = w0 * 800 / 1024, s = Math.min(0.46 * vw / w0, 0.94 * vh / h0, 1.6); inspPanel.mesh.position.set(vw / 2 - w0 * s / 2 - 0.02 * vw, 0, -d); inspPanel.mesh.rotation.set(0, 0, 0); inspPanel.mesh.scale.setScalar(s); }
 }
 function attachHand(c){
   const h = c.userData.hand;
@@ -686,6 +806,7 @@ function readSticks(){
   if (s) for (const src of s.inputSources) { const gp = src.gamepad; if (!gp) continue; const a = gp.axes, ix = a.length >= 4 ? 2 : 0, iy = a.length >= 4 ? 3 : 1;
     if (src.handedness === 'left') { lx = a[ix] || 0; ly = a[iy] || 0; } else if (src.handedness === 'right') { rx = a[ix] || 0; ry = a[iy] || 0; } }
   else { lx = (keys.d ? 1 : 0) - (keys.a ? 1 : 0); ly = (keys.s ? 1 : 0) - (keys.w ? 1 : 0); rx = (keys.e ? 1 : 0) - (keys.q ? 1 : 0); ry = (keys.f ? 1 : 0) - (keys.r ? 1 : 0); }
+  if (!s && TOUCH) { lx = Math.max(-1, Math.min(1, lx + TS.sx)); ly = Math.max(-1, Math.min(1, ly + TS.sy)); }
   return [lx, ly, rx, ry];
 }
 function dz(v){ const d = MOVE.dead; return Math.abs(v) < d ? 0 : (v - Math.sign(v) * d) / (1 - d); }
@@ -702,8 +823,9 @@ function locomote(dt, lx, ly, rx){
     let nx = headP.x + (_v.x * -ly + _w.x * lx) * MOVE.speed * dt, nz = headP.z + (_v.z * -ly + _w.z * lx) * MOVE.speed * dt;
     const zc = Math.min(sec.zMax - 0.4, Math.max(sec.zMin + 0.5, nz)); nz = zc; const cx = sec.cX(nz), hw = sec.halfW(nz); nx = Math.min(cx + hw, Math.max(cx - hw, nx));
     for (const o of colliders) { const dx = nx - o.x, dzz = nz - o.z, d = Math.hypot(dx, dzz), R = o.r + MOVE.bodyR; if (d < R && d > 1e-4) { nx = o.x + dx / d * R; nz = o.z + dzz / d * R; } }
+    stepDist += Math.hypot(nx - headP.x, nz - headP.z); if (stepDist >= STRIDE) { stepDist -= STRIDE; stepSound(); }
     rig.position.x = nx - hx; rig.position.z = nz - hz;
-  }
+  } else stepDist = Math.max(stepDist, STRIDE * 0.8);      // parado: o primeiro passo soa logo ao recomeçar
   if (Math.abs(rx) > 0.7 && snapReady) {      // rotação aos saltos, em torno da cabeça
     headWorld(headP); const bx = headP.x, bz = headP.z; rig.rotation.y -= Math.sign(rx) * MOVE.snapDeg * DEG; rig.updateMatrixWorld(true); headWorld(headP); rig.position.x += bx - headP.x; rig.position.z += bz - headP.z; snapReady = false; turnFlash = 1;
   } else if (Math.abs(rx) < 0.3) snapReady = true;
@@ -744,7 +866,7 @@ function updateZoneLight(dt){
 }
 
 /* ------------------------- lupa e foco ------------------------- */
-let lensActive = false, focusing = false, hapticT = 0, raised = false, lensVis = 0, forceRaise = false;
+let focusLoss = 0, lensActive = false, focusing = false, hapticT = 0, raised = false, lensVis = 0, forceRaise = false;
 const allFound = () => foundCount >= NEED, animalValid = a => !a.found || (allFound() && !inspSeen);
 function updateLens(dt){
   headWorld(headP);
@@ -752,9 +874,8 @@ function updateLens(dt){
   else { camera.getWorldDirection(_v); lensPos.copy(headP).addScaledVector(_v, 0.42); lensPos.y -= 0.01; }
   /* a lupa só "existe" quando a levanta para perto e à frente dos olhos (com histerese); em baixo fica guardada */
   { const xrH = handR && renderer.xr.isPresenting;
-    if (xrH) { const dR = headP.distanceTo(lensPos); camera.getWorldDirection(_v); _w.copy(lensPos).sub(headP).normalize(); const ag = Math.acos(Math.min(1, Math.max(-1, _v.dot(_w)))) / DEG;
-      if (!raised && dR < LENS.raiseDist && ag < LENS.raiseAngle) raised = true; else if (raised && (dR > LENS.lowerDist || ag > LENS.lowerAngle)) raised = false; }
-    else raised = !!(keys[' '] || forceRaise);
+    if (xrH) { const gp = handR.userData.src && handR.userData.src.gamepad, bt = gp && gp.buttons && gp.buttons[0]; raised = !!(bt && (bt.pressed || bt.value > 0.5)); }      // a lupa aparece enquanto o gatilho direito estiver premido
+    else raised = !!(keys[' '] || forceRaise || TS.lens);
     if (mode !== 'cave') raised = false;
     lensVis += ((raised ? 1 : 0) - lensVis) * (1 - Math.exp(-dt * 14)); if (!raised && lensVis < 0.01) lensVis = 0; }
   if (lensPosS.lengthSq() === 0 || lensPosS.distanceTo(lensPos) > 1 || lensVis < 0.05) lensPosS.copy(lensPos); else lensPosS.lerp(lensPos, 1 - Math.exp(-dt * 16));
@@ -763,7 +884,7 @@ function updateLens(dt){
   lensCam.position.copy(headP); lensCam.lookAt(lensPosS);
   /* só desenha a vista ampliada se a lupa estiver no campo de visão */
   lensActive = mode !== 'inspect' && lensVis > 0.5;
-  lensGroup.visible = mode !== 'inspect' && lensVis > 0.02; lensGroup.scale.setScalar(Math.max(lensVis, 0.001)); handle.visible = lensVis > 0.3;
+  lensGroup.visible = mode !== 'inspect' && lensVis > 0.02; lensGroup.scale.setScalar(Math.max(lensVis, 0.001)); handle.visible = !lensArt && lensVis > 0.3;
   /* foco: procura um exemplar válido no centro da lupa */
   focusing = false; let cand = -1;
   if (mode === 'cave' && focusLock <= 0 && ready && raised) {
@@ -777,13 +898,26 @@ function updateLens(dt){
   focusing = cand >= 0; if (focusing && cand !== focusIdx) { focusIdx = cand; focusP = 0; }
   focusLock = Math.max(0, focusLock - dt);
   if (mode === 'cave') {
-    focusP = Math.min(1, Math.max(0, focusP + (focusing ? dt / LENS.focusTime : -dt / (LENS.focusTime * 0.5)))); if (focusP === 0 && !focusing) focusIdx = -1;
-    audioFocus(focusP, focusing && focusP < 1);
+    const useFile = !!(AU && AU.buf.found);
+    if (focusing) { focusLoss = 0; focusP = Math.min(1, focusP + dt / LENS.focusTime); if (useFile && focusP < 1) foundStart(); }
+    else { focusLoss += dt; if (focusLoss > FOCUS_GRACE) { if (focusP > 0) { focusP = 0; if (useFile) foundCancel(); } focusIdx = -1; } }       // perder o animal: o progresso e o som cortam
+    if (!useFile) audioFocus(focusP, focusing && focusP < 1);
     if (focusing && handR && handR.userData.src && handR.userData.src.gamepad && performance.now() - hapticT > 90) { hapticT = performance.now(); try { const ha = handR.userData.src.gamepad.hapticActuators; if (ha && ha[0]) ha[0].pulse(0.08 + 0.4 * focusP, 60); } catch (e) {} }
     if (focusP >= 1 && focusIdx >= 0) onFocusDone(focusIdx);
   }
   const q = Math.round(focusP * 100) / 100 + (focusing ? 0.001 : 0);
   if (q !== ovLast) { ovLast = q; drawLensOverlay(focusP, focusing); }
+}
+/* pré-aquece a lupa: compila os shaders e faz um primeiro desenho da vista ampliada ao carregar, para não haver um soluço quando a lupa aparece pela primeira vez */
+function prewarmLens(){
+  try {
+    const vis = [lensGroup.visible, handle.visible]; lensGroup.visible = true; handle.visible = true;
+    renderer.compile(scene, camera); renderer.initTexture(ovTex);
+    const xr = renderer.xr.enabled, prev = renderer.getRenderTarget(); renderer.xr.enabled = false;
+    lensCam.position.set(0, 1.6, 1.2); lensCam.lookAt(0, 1.4, -3); lensCam.fov = 10; lensCam.updateProjectionMatrix();
+    renderer.setRenderTarget(rt); renderer.render(scene, lensCam); renderer.setRenderTarget(prev); renderer.xr.enabled = xr;
+    lensGroup.visible = vis[0]; handle.visible = vis[1];
+  } catch (e) { console.warn('prewarm', e); }
 }
 function renderLens(){
   if (!lensActive) return;
@@ -795,10 +929,10 @@ function renderLens(){
 }
 function onFocusDone(i){
   const a = animals[i]; if (!a.found) { a.found = true; a.fact = foundCount; foundCount++; hud.redraw(); }
-  mode = 'prompt'; audioFocus(0, false); chime(); focusP = 0; focusIdx = -1;
+  mode = 'prompt'; if (AU && AU.buf.found) foundCommit(); else { audioFocus(0, false); chime(); } focusP = 0; focusIdx = -1;
   cardState = {fact: a.fact, n: Math.min(foundCount, NEED), final: allFound()};
   headWorld(headP); camera.getWorldDirection(_v); _v.y = Math.max(-0.4, Math.min(0.4, _v.y)); _v.normalize();      // à frente do olhar (inclinação limitada)
-  promptPanel.mesh.position.copy(headP).addScaledVector(_v, 0.75); promptPanel.mesh.lookAt(headP); promptPanel.mesh.visible = true;
+  if (!TOUCH) { promptPanel.mesh.position.copy(headP).addScaledVector(_v, 0.75); promptPanel.mesh.lookAt(headP); } promptPanel.mesh.visible = true;
   promptPanel.hover = null; promptPanel.redraw();
 }
 function openPortal(){ if (!sectionDone) { sectionDone = true; portal.visible = true; portalLight.intensity = 3; } }
@@ -809,8 +943,9 @@ const pivQ = new THREE.Quaternion(), eA = new THREE.Euler();
 function resetInspectorPose(){
   eA.set(INSP_START.rot[0] * DEG, INSP_START.rot[1] * DEG, INSP_START.rot[2] * DEG, 'YXZ'); pivot.quaternion.setFromEuler(eA);
   headWorld(headP);                                                    // posição real da cabeça (depende de estar sentado ou de pé)
-  pivot.position.set(headP.x, headP.y - INSP_DROP, headP.z - INSP_DIST); pivot.scale.setScalar(INSP_START.sc);
-  inspPanel.mesh.position.set(headP.x + 0.7, headP.y - 0.3, headP.z - 0.7);
+  pivot.scale.setScalar(INSP_START.sc);
+  if (TOUCH) { const vw = 2 * INSP_DIST * Math.tan(camera.fov * DEG / 2) * camera.aspect; pivot.position.set(headP.x - 0.23 * vw, headP.y - 0.02, headP.z - INSP_DIST); }     // telemóvel: o modelo fica na metade esquerda do ecrã, o painel na direita
+  else { pivot.position.set(headP.x, headP.y - INSP_DROP, headP.z - INSP_DIST); inspPanel.mesh.position.set(headP.x + 0.7, headP.y - 0.3, headP.z - 0.7); }
 }
 function setLights(m){
   if (m === 'inspect') { hemi.intensity = 1.1; lamp.intensity = 0; zoneLight.intensity = 0; portalLight.intensity = 0; key.intensity = NOENV ? 2.4 : 1.1; rim.intensity = NOENV ? 1.2 : 0.6; inspLight.intensity = 8; scene.fog.density = 0.03; setEnvLevel(1); }
@@ -858,17 +993,63 @@ function inspectControls(dt, ly, rx, ry){
 
 /* ------------------------- pré-visualização no computador ------------------------- */
 let drag = null;
-renderer.domElement.addEventListener('pointerdown', e => { drag = {x: e.clientX, y: e.clientY, moved: 0}; audioInit(); });
+renderer.domElement.addEventListener('pointerdown', e => { if (TOUCH) return; drag = {x: e.clientX, y: e.clientY, moved: 0}; audioInit(); });
 renderer.domElement.addEventListener('pointermove', e => {
-  if (renderer.xr.isPresenting) return;
+  if (TOUCH || renderer.xr.isPresenting) return;
   if (drag) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy); viewYaw -= dx * 0.004; viewPitch = Math.max(-1.3, Math.min(1.3, viewPitch - dy * 0.004)); }
   const p = activePanel(); if (p) { raycaster.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera); const k = aimKey(raycaster.intersectObjects([p.mesh], false)[0]); p.setHover(k ? k.id : null); }
 });
 renderer.domElement.addEventListener('pointerup', e => {
-  const was = drag; drag = null; if (renderer.xr.isPresenting || !was || was.moved > 6) return;
+  const was = drag; drag = null; if (TOUCH || renderer.xr.isPresenting || !was || was.moved > 6) return;
   const p = activePanel(); if (!p) return; raycaster.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera);
   const k = aimKey(raycaster.intersectObjects([p.mesh], false)[0]); if (k) uiAction(k.id);
 });
+
+/* ------------------------- telemóvel: controlos de toque (sem VR) ------------------------- */
+const jBase = $('jBase'), jKnob = $('jKnob'), lensBtn = $('lensBtn'), tui = $('tui'), JR = 58;
+function jPlace(x, y, act){ jBase.style.left = x + 'px'; jBase.style.top = y + 'px'; jBase.classList.toggle('act', act); }
+function jIdle(){ if (TS.stickId !== null) return; jPlace(Math.max(96, innerWidth * 0.13), innerHeight - Math.max(96, innerHeight * 0.26), false); jKnob.style.transform = 'translate(-50%,-50%)'; TS.sx = TS.sy = 0; }
+function startTouch(){
+  touchStarted = true; $('lobby').classList.add('off'); tui.classList.remove('off'); audioInit(); onResize();
+  try { const el = document.documentElement, rf = el.requestFullscreen || el.webkitRequestFullscreen; if (rf) { const r = rf.call(el); if (r && r.catch) r.catch(() => {}); } } catch (e) {}
+  try { if (screen.orientation && screen.orientation.lock) { const r = screen.orientation.lock('landscape'); if (r && r.catch) r.catch(() => {}); } } catch (e) {}
+}
+{
+  const cvs = renderer.domElement;
+  cvs.addEventListener('contextmenu', e => e.preventDefault());
+  cvs.addEventListener('pointerdown', e => {
+    if (!TOUCH || !touchStarted) return; audioInit(); try { cvs.setPointerCapture(e.pointerId); } catch (err) {}
+    const P = {x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, moved: 0, role: 'ui'};
+    if (mode === 'cave') {
+      if (e.clientX < innerWidth * 0.5) { if (TS.stickId === null) { P.role = 'move'; TS.stickId = e.pointerId; jPlace(e.clientX, e.clientY, true); } else P.role = 'none'; }
+      else { if (TS.lookId === null) { P.role = 'look'; TS.lookId = e.pointerId; TS.lens = true; lensBtn.classList.add('used'); } else P.role = 'none'; }
+    }
+    TS.map.set(e.pointerId, P);
+  });
+  cvs.addEventListener('pointermove', e => {
+    if (!TOUCH || !touchStarted) return; const P = TS.map.get(e.pointerId); if (!P) return;
+    const ddx = e.clientX - P.x, ddy = e.clientY - P.y; P.x = e.clientX; P.y = e.clientY; P.moved += Math.abs(ddx) + Math.abs(ddy);
+    if (P.role === 'move') { let dx = P.x - P.x0, dy = P.y - P.y0; const len = Math.hypot(dx, dy); if (len > JR) { dx *= JR / len; dy *= JR / len; } TS.sx = dx / JR; TS.sy = dy / JR; jKnob.style.transform = 'translate(calc(-50% + ' + dx + 'px), calc(-50% + ' + dy + 'px))'; }
+    else if (P.role === 'look') { viewYaw -= ddx * 0.0042; viewPitch = Math.max(-1.3, Math.min(1.3, viewPitch - ddy * 0.0042)); }
+    else if (P.role === 'ui' && mode === 'inspect') { _tq.setFromAxisAngle(UP, ddx * 0.009); pivot.quaternion.premultiply(_tq); camRightFlat(_R); _tq.setFromAxisAngle(_R, ddy * 0.009); pivot.quaternion.premultiply(_tq); pivot.quaternion.normalize(); }     // inspetor: arrastar roda o modelo
+  });
+  const end = e => {
+    if (!TOUCH || !touchStarted) return; const P = TS.map.get(e.pointerId); if (!P) return; TS.map.delete(e.pointerId);
+    if (P.role === 'move') { TS.stickId = null; jIdle(); }
+    else if (P.role === 'look') { TS.lookId = null; TS.lens = false; }
+    else if (P.role === 'ui' && e.type === 'pointerup' && P.moved < 12) {
+      const p = activePanel(); if (p) { raycaster.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera); const k = aimKey(raycaster.intersectObjects([p.mesh], false)[0]); if (k) uiAction(k.id); }
+    }
+  };
+  cvs.addEventListener('pointerup', end); cvs.addEventListener('pointercancel', end);
+}
+let tuiVis = null, cntLast = '';
+const cntEl = $('cnt'), cntN = $('cntN'), cntDots = cntEl.querySelectorAll('i');
+function tuiUpdate(){
+  if (!TOUCH || !touchStarted) return; const v = mode === 'cave'; if (v !== tuiVis) { tuiVis = v; tui.style.visibility = v ? 'visible' : 'hidden'; }
+  lensBtn.classList.toggle('on', TS.lens); cntEl.classList.remove('off'); cntEl.style.visibility = v ? 'visible' : 'hidden';
+  const t = foundCount + ' / ' + NEED; if (t !== cntLast) { cntLast = t; cntN.textContent = t; cntDots.forEach((d, k) => d.classList.toggle('on', k < foundCount)); }
+}
 
 /* ------------------------- VR: entrar e sair ------------------------- */
 document.body.appendChild(VRButton.createButton(renderer));
@@ -881,7 +1062,7 @@ renderer.xr.addEventListener('sessionend', () => { if (!PREVIEW) $('lobby').clas
 const clock = new THREE.Clock(); let t0 = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1); t0 += dt;
-  if (!ready) { if (renderer.xr.isPresenting || PREVIEW) renderer.render(scene, camera); return; }
+  if (!ready) { if (renderer.xr.isPresenting || flatOn()) renderer.render(scene, camera); return; }
   const xr = renderer.xr.isPresenting;
   if (!xr) { rig.rotation.y = viewYaw; camera.rotation.set(viewPitch, 0, 0, 'YXZ'); }
   const [lx, ly, rx, ry] = readSticks();
@@ -900,8 +1081,10 @@ renderer.setAnimationLoop(() => {
     updateZoneLight(dt); placeHud();
     audioAmbient();
   }
+  layoutFlat(); tuiUpdate();
+  lampBody.visible = mode !== 'inspect';                          // a lanterna não aparece no inspetor
   /* lanterna: na mão esquerda (ou à frente da câmara no computador) */
-  { const src = (handL && xr) ? handL : camera; src.updateWorldMatrix(true, false); lamp.position.setFromMatrixPosition(src.matrixWorld); if (src === camera) lamp.position.add(_w.set(-0.28, -0.15, 0).transformDirection(src.matrixWorld).multiplyScalar(0.32)); _v.set(0, 0, -1).transformDirection(src.matrixWorld); lamp.target.position.copy(lamp.position).addScaledVector(_v, 5); lamp.target.updateMatrixWorld(); }
+  { const src = (handL && xr) ? handL : camera; src.updateWorldMatrix(true, false); lamp.position.setFromMatrixPosition(src.matrixWorld); if (src === camera && !TOUCH) lamp.position.add(_w.set(-0.28, -0.15, 0).transformDirection(src.matrixWorld).multiplyScalar(0.32)); _v.set(0, 0, -1).transformDirection(src.matrixWorld); lamp.target.position.copy(lamp.position).addScaledVector(_v, 5); lamp.target.updateMatrixWorld(); }
   vignette.material.opacity = Math.min(1, moveAmt * 0.85 + turnFlash * 0.5);
   /* raios dos comandos só quando há um painel para apontar; hover */
   { const p = activePanel(); let hov = null;
@@ -909,18 +1092,22 @@ renderer.setAnimationLoop(() => {
       if (on) { rayFrom(c); const hit = raycaster.intersectObjects([p.mesh], false)[0] || null; c.userData.line.scale.z = hit ? Math.max(0.05, hit.distance) : 2; const k = aimKey(hit); if (k) hov = k.id; } });
     if (p && xr) p.setHover(hov); }
   renderLens();
-  if (xr || PREVIEW) renderer.render(scene, camera);
+  if (xr || flatOn()) renderer.render(scene, camera);
 });
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+function onResize(){
+  camera.aspect = innerWidth / innerHeight; if (TOUCH && !renderer.xr.isPresenting) camera.fov = innerWidth < innerHeight ? 78 : 60; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
+  if (TOUCH) { $('rot').classList.toggle('off', !(touchStarted && innerHeight > innerWidth)); jIdle(); }
+}
+addEventListener('resize', onResize);
 
-setLoad(2); loadModel();
+setLoad(2); loadModel(); loadAudioFiles(); loadLensArt(); if (TOUCH) onResize();
 
 /* ajuda para testes automáticos */
-window.__g = {THREE, scene, camera, rig, renderer, bgMat, zoneLight, lamp, lensCam, rt, walker, pivot, cave, insp, controllers,
+window.__g = {steps: () => stepCount, audioDbg: () => AU ? ({buf: Object.keys(AU.buf), music: !!AU.music, hold: !!foundHold}) : null, THREE, scene, camera, rig, renderer, bgMat, zoneLight, lamp, lensCam, rt, walker, pivot, cave, insp, controllers,
   get mode(){ return mode; }, get focusP(){ return focusP; }, get focusing(){ return focusing; }, get sec(){ return sec; }, get animals(){ return animals; }, get markers(){ return markers; }, get found(){ return foundCount; }, hud, get animalPos(){ return animals[0] && animals[0].pos; }, get animMode(){ return animMode; },
   get done(){ return allFound(); }, get sectionDone(){ return sectionDone; }, get portal(){ return portal; }, get lensPos(){ return lensPosS; },
   tp(x, z, yawDeg, pitchDeg){ rig.position.set(x, 0, z); viewYaw = yawDeg * DEG; viewPitch = pitchDeg * DEG; },
-  uiAction, enterInspector, exitInspector, nextSection, promptPanel, inspPanel, setFocus(p){ focusP = p; }, get lensActive(){ return lensActive; }, get raised(){ return raised; }, setRaise(v){ forceRaise = v; }};
+  TS, startTouch, get lensArt(){ return lensArt; }, get touchStarted(){ return touchStarted; }, fd: onFocusDone, uiAction, enterInspector, exitInspector, nextSection, promptPanel, inspPanel, setFocus(p){ focusP = p; }, get lensActive(){ return lensActive; }, get raised(){ return raised; }, setRaise(v){ forceRaise = v; }};
 </script>
 </body>
 </html>

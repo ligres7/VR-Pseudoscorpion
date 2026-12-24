@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-PT"> 
+<html lang="pt-PT">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -22,6 +22,9 @@ canvas{display:block}
 #lobby small{display:block;color:var(--mut);font-size:13px;line-height:1.5}
 #pronto{margin-top:6px;font-size:15px;line-height:1.5;color:var(--tx)}
 #pronto.off,#loadBox.off{display:none}
+#goGruta{display:inline-block;margin-top:26px;padding:13px 30px;border:1px solid var(--cobre);border-radius:12px;color:var(--tx);text-decoration:none;font-size:16px;font-weight:600;background:rgba(168,106,55,.16)}
+#goGruta:hover,#goGruta:focus{background:rgba(168,106,55,.4)}
+#goGruta small{margin-top:3px;font-weight:400}
 #VRButton{z-index:20}
 #VRButton.hold{display:none!important}
 #ajuda{position:fixed;left:14px;bottom:14px;z-index:5;font-size:13px;color:var(--mut);background:rgba(32,24,19,.8);border:1px solid var(--line);border-radius:8px;padding:8px 12px;max-width:min(460px,60vw);line-height:1.45}
@@ -38,6 +41,7 @@ canvas{display:block}
   <h1>Estudo: Artrópodes das Furnas do Cavalum</h1>
   <div id="loadBox"><b id="loadT">A carregar modelo…</b><div class="pbar"><i id="loadBar"></i></div><small id="loadP">0 %</small></div>
   <p id="pronto" class="off"></p>
+  <a id="goGruta" href="gruta.html">Explorar a gruta ›<small>protótipo de exploração em VR ou no telemóvel</small></a>
 </div></div>
 <div id="ajuda" class="off">Modo de pré-visualização. Arraste para olhar à volta. W/S aproxima, A/D roda, R/F inclina (depois de "Explorar livremente").</div>
 <noscript>É preciso JavaScript.</noscript>
