@@ -723,11 +723,15 @@ function applyLensArt(img){
   } catch (e) { console.warn('Imagem da lupa', e); }
 }
 let ovLast = -1, ovFlash = 0;
+/* anel de progresso desenhado na placa gráfica (um uniforme "p" de 0 a 1): fica suave e não obriga a redesenhar nem a enviar nenhuma textura */
+const lensProgMat = new THREE.ShaderMaterial({uniforms: {p: {value: 0}, c1: {value: new THREE.Color('#e59a4a')}, c2: {value: new THREE.Color('#ffe9b8')}}, fog: false, depthWrite: false, transparent: true, side: THREE.DoubleSide,
+  vertexShader: 'varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'varying vec2 vP; uniform float p; uniform vec3 c1; uniform vec3 c2; void main(){ float a = atan(vP.x, vP.y); if (a < 0.0) a += 6.2831853; if (a / 6.2831853 > p) discard; gl_FragColor = vec4(p >= 1.0 ? c2 : c1, 1.0);\n#include <colorspace_fragment>\n }'});
+const lensProg = new THREE.Mesh(new THREE.RingGeometry(LENS.radius * 0.875, LENS.radius * 0.969, 96, 1), lensProgMat); lensProg.position.z = 0.0025; lensProg.renderOrder = 5; lensProg.visible = false; lensGroup.add(lensProg);
 function drawLensOverlay(p, focusing){
   const c = ovX; c.clearRect(0, 0, 256, 256);
   const g = c.createRadialGradient(128, 128, 70, 128, 128, 128); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.45)'); c.fillStyle = g; c.beginPath(); c.arc(128, 128, 128, 0, 7); c.fill();
   c.lineWidth = 8; c.strokeStyle = 'rgba(239,230,220,0.35)'; c.beginPath(); c.arc(128, 128, 118, 0, 7); c.stroke();             // anel guia
-  if (p > 0.002) { c.strokeStyle = p >= 1 ? '#ffe9b8' : '#e59a4a'; c.lineWidth = 12; c.beginPath(); c.arc(128, 128, 118, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2); c.stroke(); }
   if (focusing) { c.strokeStyle = 'rgba(255,220,160,0.6)'; c.lineWidth = 2; c.beginPath(); c.moveTo(118, 128); c.lineTo(138, 128); c.moveTo(128, 118); c.lineTo(128, 138); c.stroke(); }   // mira
   ovTex.needsUpdate = true;
 }
@@ -910,8 +914,8 @@ function updateLens(dt){
     if (focusing && handR && handR.userData.src && handR.userData.src.gamepad && performance.now() - hapticT > 90) { hapticT = performance.now(); try { const ha = handR.userData.src.gamepad.hapticActuators; if (ha && ha[0]) ha[0].pulse(0.08 + 0.4 * focusP, 60); } catch (e) {} }
     if (focusP >= 1 && focusIdx >= 0) onFocusDone(focusIdx);
   }
-  const q = Math.round(focusP * 100) / 100 + (focusing ? 0.001 : 0);
-  if (q !== ovLast) { ovLast = q; drawLensOverlay(focusP, focusing); }
+  lensProgMat.uniforms.p.value = focusP; lensProg.visible = focusP > 0.002;
+  const q = focusing ? 1 : 0; if (q !== ovLast) { ovLast = q; drawLensOverlay(0, focusing); }      // a mira só se redesenha quando o foco começa ou acaba
 }
 /* pré-aquece a lupa: compila os shaders e faz um primeiro desenho da vista ampliada ao carregar, para não haver um soluço quando a lupa aparece pela primeira vez */
 function prewarmLens(){
