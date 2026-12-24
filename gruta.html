@@ -485,7 +485,7 @@ function colorLegs(meshes){
 }
 /* gruta: materiais simples e patas opacas (sem passo extra de profundidade); inspetor: vidro e verniz completos */
 function setLook(glass){
-  const trans = !renderer.xr.isPresenting && !URLQ.has('alpha');            // no telemóvel/computador: vidro por transmissão; em VR (onde pode falhar): transparência simples
+  const trans = (!renderer.xr.isPresenting || URLQ.has('glass')) && !URLQ.has('alpha');            // no telemóvel/computador: vidro por transmissão; em VR (onde pode falhar): transparência simples, a não ser com ?glass
   const f = o => { const m = o.material; if (!m) return; if (m === DEPTH_MAT) { o.visible = glass && !trans && LEG_PRE_INSP; return; }
     const base = origOf.get(m) || (cheapOf.has(m) ? m : null); if (!base) return;
     const t = !glass ? cheapOf.get(base) : ((trans && transOf.get(base)) || base); if (t !== m) o.material = t; };
