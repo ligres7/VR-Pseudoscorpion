@@ -115,7 +115,8 @@ const ROUGHNESS = 0.32, CLEARCOAT = 0.2, CLEARCOAT_ROUGHNESS = 0.22, ENV_INTENSI
 const BODY_CONTRAST = 1.2, FANG_CONTRAST = 1.7, FANG_DARKEN = 0.8, FANG_MATCH = /fang|presa|chel|quel/i;
 const SMOOTH_ANGLE = 110;
 const LEG_GLASS_ROUGHNESS = 0.32, LEG_GLASS_CLEARCOAT = 0.2, LEG_OPACITY = 0.8;
-const LEG_OPACITY_INSP = 0.5, LEG_PRE_INSP = false;      // LEG_PRE_INSP: true = só se vê a superfície da frente de cada pata (limpo, mas não se vê o corpo nem outras patas através dela); false = vidro a sério, vê-se através      // transparência das patas no inspetor (1 = opaco). Na gruta as patas são opacas e sem efeito de vidro (mais leve)
+const URLQ = new URLSearchParams(location.search);
+const LEG_OPACITY_INSP = URLQ.has('legop') ? Math.max(0.05, Math.min(1, parseFloat(URLQ.get('legop')) || 0.8)) : 0.8, LEG_PRE_INSP = !URLQ.has('nolegpre');      // iguais ao inspetor original (vr.html): opacidade 0.8 e vidro limpo. Para experimentar: ?legop=0.6 ou ?nolegpre (vê-se através das patas, mas também os buracos interiores)
 const LEG_SPREAD = 0.98, LEG_INNER_STRENGTH = 0.72, LEG_INNER_REACH = 0.4;
 const PINCER_RED = '#7a320a', PINCER_SPREAD = 1.5, PINCER_MATCH = /pedipalp|pincher|claw/i;
 const RENDER_SCALE = 1.4;
