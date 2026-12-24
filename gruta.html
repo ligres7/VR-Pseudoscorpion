@@ -386,7 +386,7 @@ function mkAnimal(w, mx){ return {walker: w, mixer: mx, pos: new THREE.Vector3()
 const pivot = new THREE.Group(); scene.add(pivot);            // o animal grande, no inspetor
 pivot.position.set(INSP_ORIGIN.x + INSP_PIVOT[0], INSP_PIVOT[1], INSP_ORIGIN.z + INSP_PIVOT[2]);
 let modelH = 0.2;
-const matList = [], cheapOf = new Map(), origOf = new Map();      // material completo (vidro/verniz) <-> material simples (gruta)
+const matList = [], cheapOf = new Map(), origOf = new Map(), transOf = new Map();      // material completo (vidro/verniz) <-> material simples (gruta)
 
 function sampleTracks(clip, name, f0, f1, md){
   const info = clip.tracks.map(tr => ({tr, it: tr.createInterpolant(), n: tr.getValueSize()}));
@@ -453,6 +453,10 @@ function legMaterial(){
   mat.userData.env = 1.0; matList.push(mat);
   const cheap = new THREE.MeshStandardMaterial({vertexColors: true, color: new THREE.Color().setScalar(1.15), roughness: 0.4, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 1.0});
   cheap.userData.env = 1.0; matList.push(cheap); cheapOf.set(mat, cheap); origOf.set(cheap, mat);
+  /* vidro por transmissão (o mesmo do inspetor original): a luz atravessa a pata, tingida de âmbar, e vê-se o corpo por detrás sem buracos interiores */
+  const tm = new THREE.MeshPhysicalMaterial({vertexColors: true, color: new THREE.Color().setScalar(DIFFUSE), roughness: LEG_GLASS_ROUGHNESS, metalness: 0, side: THREE.DoubleSide, specularIntensity: 0.6, clearcoat: LEG_GLASS_CLEARCOAT, clearcoatRoughness: 0.22, envMapIntensity: 0.9,
+    transmission: 0.62, thickness: 0.06, ior: 1.45, attenuationColor: new THREE.Color('#e5a750'), attenuationDistance: 0.12});
+  tm.userData.env = 0.9; matList.push(tm); transOf.set(mat, tm); origOf.set(tm, mat);
   return mat;
 }
 const DEPTH_MAT = new THREE.MeshBasicMaterial({colorWrite: false, side: THREE.DoubleSide});
@@ -481,7 +485,10 @@ function colorLegs(meshes){
 }
 /* gruta: materiais simples e patas opacas (sem passo extra de profundidade); inspetor: vidro e verniz completos */
 function setLook(glass){
-  const f = o => { const m = o.material; if (!m) return; if (m === DEPTH_MAT) { o.visible = glass && LEG_PRE_INSP; return; } const t = glass ? origOf.get(m) : cheapOf.get(m); if (t) o.material = t; };
+  const trans = !renderer.xr.isPresenting && !URLQ.has('alpha');            // no telemóvel/computador: vidro por transmissão; em VR (onde pode falhar): transparência simples
+  const f = o => { const m = o.material; if (!m) return; if (m === DEPTH_MAT) { o.visible = glass && !trans && LEG_PRE_INSP; return; }
+    const base = origOf.get(m) || (cheapOf.has(m) ? m : null); if (!base) return;
+    const t = !glass ? cheapOf.get(base) : ((trans && transOf.get(base)) || base); if (t !== m) o.material = t; };
   animals.forEach(a => a.walker.traverse(f)); pivot.traverse(f);
 }
 function setEnvLevel(f){ matList.forEach(m => { m.envMapIntensity = m.userData.env * f; }); }
