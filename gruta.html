@@ -910,7 +910,7 @@ function updateLens(dt){
     if (focusing && handR && handR.userData.src && handR.userData.src.gamepad && performance.now() - hapticT > 90) { hapticT = performance.now(); try { const ha = handR.userData.src.gamepad.hapticActuators; if (ha && ha[0]) ha[0].pulse(0.08 + 0.4 * focusP, 60); } catch (e) {} }
     if (focusP >= 1 && focusIdx >= 0) onFocusDone(focusIdx);
   }
-  const q = Math.round(focusP * 40) / 40 + (focusing ? 0.001 : 0);
+  const q = Math.round(focusP * 100) / 100 + (focusing ? 0.001 : 0);
   if (q !== ovLast) { ovLast = q; drawLensOverlay(focusP, focusing); }
 }
 /* pré-aquece a lupa: compila os shaders e faz um primeiro desenho da vista ampliada ao carregar, para não haver um soluço quando a lupa aparece pela primeira vez */
