@@ -191,9 +191,9 @@ scene.add(new THREE.AmbientLight(0xffffff, NOENV ? 0.9 : 0.25));
 /* fundo: gradiente radial em bronze, mais escuro no centro (na direção do modelo) e mais claro à volta */
 const dome = new THREE.Mesh(new THREE.SphereGeometry(40, 48, 32), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: {cDark: {value: new THREE.Color(0x020101)}, cMid: {value: new THREE.Color(0x120a05)}, cEdge: {value: new THREE.Color(0x30200e)}},
+  uniforms: {cDark: {value: new THREE.Color(0x020101)}, cMid: {value: new THREE.Color(0x120a05)}, cEdge: {value: new THREE.Color(0x30200e)}, uMode: {value: 0}, uAxis: {value: new THREE.Vector3(0, 0, -1)}, uCorner: {value: 1}},
   vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: 'varying vec3 vDir; uniform vec3 cDark; uniform vec3 cMid; uniform vec3 cEdge; void main(){ float a = acos(clamp(dot(normalize(vDir), vec3(0.0, 0.0, -1.0)), -1.0, 1.0)) / 3.14159265; vec3 c = mix(cDark, cMid, smoothstep(0.0, 0.45, a)); c = mix(c, cEdge, smoothstep(0.35, 1.0, a)); gl_FragColor = vec4(c, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n }'
+  fragmentShader: 'varying vec3 vDir; uniform vec3 cDark; uniform vec3 cMid; uniform vec3 cEdge; uniform float uMode; uniform vec3 uAxis; uniform float uCorner; void main(){ float ang = acos(clamp(dot(normalize(vDir), uMode > 0.5 ? uAxis : vec3(0.0, 0.0, -1.0)), -1.0, 1.0)); float a = uMode > 0.5 ? ang / uCorner * 0.9 : ang / 3.14159265; vec3 c = mix(cDark, cMid, smoothstep(0.0, 0.45, a)); c = mix(c, cEdge, smoothstep(0.35, 1.0, a)); gl_FragColor = vec4(c, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n }'
 }));
 dome.renderOrder = -10; scene.add(dome);
 /* chão: disco com brilho bronze nas bordas, a dar profundidade */
@@ -715,6 +715,8 @@ function phoneCamera(){
   } else camera.rotation.set(phPitch, phYaw, 0, 'YXZ');            // sem sensor (ou sem permissão): arrastar para olhar
   const base = innerWidth < innerHeight ? 75 : 50, f = 2 * Math.atan(Math.tan(base * DEG / 2) / zoomK) / DEG;
   if (Math.abs(f - fovNow) > 0.01) { fovNow = camera.fov = f; camera.updateProjectionMatrix(); }
+  /* fundo no telemóvel: o gradiente acompanha a vista (escuro ao centro, bronze nas margens do ecrã), como um fundo fixo atrás do modelo */
+  { const u = dome.material.uniforms, ty = Math.tan(camera.fov * DEG / 2), tx = ty * camera.aspect; u.uMode.value = 1; camera.getWorldDirection(u.uAxis.value); u.uCorner.value = Math.atan(Math.hypot(tx, ty)); }
 }
 {
   const cv = renderer.domElement, PT = new Map(); let pinch0 = null;
