@@ -115,7 +115,7 @@ const ROUGHNESS = 0.32, CLEARCOAT = 0.2, CLEARCOAT_ROUGHNESS = 0.22, ENV_INTENSI
 const BODY_CONTRAST = 1.2, FANG_CONTRAST = 1.7, FANG_DARKEN = 0.8, FANG_MATCH = /fang|presa|chel|quel/i;
 const SMOOTH_ANGLE = 110;
 const LEG_GLASS_ROUGHNESS = 0.32, LEG_GLASS_CLEARCOAT = 0.2, LEG_OPACITY = 0.8;
-const LEG_OPACITY_INSP = 0.62;      // transparência das patas no inspetor (1 = opaco). Na gruta as patas são opacas e sem efeito de vidro (mais leve)
+const LEG_OPACITY_INSP = 0.5, LEG_PRE_INSP = false;      // LEG_PRE_INSP: true = só se vê a superfície da frente de cada pata (limpo, mas não se vê o corpo nem outras patas através dela); false = vidro a sério, vê-se através      // transparência das patas no inspetor (1 = opaco). Na gruta as patas são opacas e sem efeito de vidro (mais leve)
 const LEG_SPREAD = 0.98, LEG_INNER_STRENGTH = 0.72, LEG_INNER_REACH = 0.4;
 const PINCER_RED = '#7a320a', PINCER_SPREAD = 1.5, PINCER_MATCH = /pedipalp|pincher|claw/i;
 const RENDER_SCALE = 1.4;
@@ -450,7 +450,7 @@ function bodyMaterial(map, m){
 function legMaterial(){
   const mat = new THREE.MeshPhysicalMaterial({vertexColors: true, color: new THREE.Color().setScalar(DIFFUSE), roughness: LEG_GLASS_ROUGHNESS, metalness: 0, side: THREE.DoubleSide, specularIntensity: 0.6, clearcoat: LEG_GLASS_CLEARCOAT, clearcoatRoughness: 0.22, envMapIntensity: 1.0, transparent: true, opacity: LEG_OPACITY_INSP, depthWrite: false});
   mat.userData.env = 1.0; matList.push(mat);
-  const cheap = new THREE.MeshStandardMaterial({vertexColors: true, color: new THREE.Color().setScalar(DIFFUSE), roughness: 0.45, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 1.0});
+  const cheap = new THREE.MeshStandardMaterial({vertexColors: true, color: new THREE.Color().setScalar(1.15), roughness: 0.4, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 1.0});
   cheap.userData.env = 1.0; matList.push(cheap); cheapOf.set(mat, cheap); origOf.set(cheap, mat);
   return mat;
 }
@@ -480,7 +480,7 @@ function colorLegs(meshes){
 }
 /* gruta: materiais simples e patas opacas (sem passo extra de profundidade); inspetor: vidro e verniz completos */
 function setLook(glass){
-  const f = o => { const m = o.material; if (!m) return; if (m === DEPTH_MAT) { o.visible = glass; return; } const t = glass ? origOf.get(m) : cheapOf.get(m); if (t) o.material = t; };
+  const f = o => { const m = o.material; if (!m) return; if (m === DEPTH_MAT) { o.visible = glass && LEG_PRE_INSP; return; } const t = glass ? origOf.get(m) : cheapOf.get(m); if (t) o.material = t; };
   animals.forEach(a => a.walker.traverse(f)); pivot.traverse(f);
 }
 function setEnvLevel(f){ matList.forEach(m => { m.envMapIntensity = m.userData.env * f; }); }
