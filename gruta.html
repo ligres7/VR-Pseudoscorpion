@@ -33,7 +33,7 @@ canvas{touch-action:none}
 #jBase{position:absolute;width:124px;height:124px;margin:-62px 0 0 -62px;border-radius:50%;border:2px solid rgba(239,230,220,.28);background:rgba(239,230,220,.05);opacity:.7;transition:opacity .2s}
 #jBase.act{opacity:1;background:rgba(239,230,220,.1)}
 #jKnob{position:absolute;left:50%;top:50%;width:54px;height:54px;border-radius:50%;background:rgba(168,106,55,.78);border:2px solid rgba(239,230,220,.5);transform:translate(-50%,-50%)}
-#lensBtn{position:absolute;right:max(24px,5vw);bottom:max(24px,10vh);width:112px;height:112px;border-radius:50%;border:2px dashed rgba(239,230,220,.32);display:grid;place-items:center;text-align:center;font:13px/1.3 system-ui,sans-serif;color:rgba(239,230,220,.65);transition:opacity .4s,border-color .15s}
+#lensBtn{pointer-events:auto;cursor:pointer;touch-action:none;position:absolute;right:max(24px,5vw);bottom:max(24px,10vh);width:112px;height:112px;border-radius:50%;border:2px dashed rgba(239,230,220,.32);display:grid;place-items:center;text-align:center;font:13px/1.3 system-ui,sans-serif;color:rgba(239,230,220,.65);transition:opacity .4s,border-color .15s}
 #lensBtn.used{opacity:.3}
 #lensBtn.on{opacity:1;border-style:solid;border-color:rgba(229,154,74,.95);color:#fff}
 #rot{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:7;pointer-events:none;background:rgba(32,24,19,.88);border:1px solid var(--cobre);border-radius:10px;padding:9px 16px;font-size:14px;color:var(--tx);text-align:center}
@@ -57,7 +57,7 @@ canvas{touch-action:none}
   <p id="pronto" class="off"></p>
 </div></div>
 <div id="ajuda" class="off">Pré-visualização: arraste o rato para olhar à volta, W/A/S/D para andar. Segure ESPAÇO para ver a lupa e aponte ao animal.</div>
-<div id="tui" class="off"><div id="jBase"><div id="jKnob"></div></div><div id="lensBtn">segure aqui<br>para a lupa</div></div>
+<div id="tui" class="off"><div id="jBase"><div id="jKnob"></div></div><div id="lensBtn">toque para<br>a lupa</div></div>
 <div id="cnt" class="off"><small>Encontrados</small><b id="cntN">0 / 3</b><i></i><i></i><i></i></div>
 <div id="rot" class="off">Rode o telemóvel para a horizontal</div>
 <noscript>É preciso JavaScript.</noscript>
@@ -245,8 +245,12 @@ async function audioDecode(){
   try {
     const pending = () => Object.keys(rawAudio).filter(k => rawAudio[k] && !AU.buf[k] && !AU.bad[k]);
     for (let k = pending()[0]; k; k = pending()[0]) { try { AU.buf[k] = await AU.ctx.decodeAudioData(rawAudio[k].slice(0)); } catch (e) { AU.bad[k] = true; console.warn('Não foi possível ler o som', k, e); } }
-    startMusic();
+    startMusic(); warmFound();
   } finally { decoding = false; }
+}
+function warmFound(){                                                    // toca o "found" uma vez em silêncio, para o primeiro som a sério não causar um soluço
+  if (!AU || !AU.buf.found || AU.warm) return; AU.warm = true;
+  try { const c = AU.ctx, s = c.createBufferSource(), g = c.createGain(); g.gain.value = 0; s.buffer = AU.buf.found; s.connect(g); g.connect(c.destination); s.start(); s.stop(c.currentTime + 0.02); } catch (e) {}
 }
 function startMusic(){
   if (!AU || !AU.buf.music || AU.music) return; const c = AU.ctx, s = c.createBufferSource(), g = c.createGain();
@@ -680,12 +684,13 @@ inspLight.position.set(INSP_ORIGIN.x - 0.6, 2.4, INSP_ORIGIN.z - 1.4);
 key.position.set(INSP_ORIGIN.x + 2, 4, INSP_ORIGIN.z + 3); rim.position.set(INSP_ORIGIN.x - 3, 2, INSP_ORIGIN.z - 3);
 
 /* ------------------------- lupa ------------------------- */
-const rt = new THREE.WebGLRenderTarget(LENS.res, LENS.res, {samples: 4}); rt.texture.colorSpace = THREE.SRGBColorSpace;
+const LRES = TOUCH ? 384 : LENS.res;      // no telemóvel o círculo da lupa ocupa só ~350 píxeis no ecrã: 384 chega e custa quase metade
+const rt = new THREE.WebGLRenderTarget(LRES, LRES, {samples: 4}); rt.texture.colorSpace = THREE.SRGBColorSpace;
 const lensCam = new THREE.PerspectiveCamera(10, 1, 0.03, 40);
 const lensGroup = new THREE.Group(); scene.add(lensGroup);
 const lensDisc = new THREE.Mesh(new THREE.CircleGeometry(LENS.radius, 48), new THREE.MeshBasicMaterial({map: rt.texture, toneMapped: false, fog: false})); lensGroup.add(lensDisc);
 const lensRim = new THREE.Mesh(new THREE.TorusGeometry(LENS.radius + 0.004, 0.0065, 10, 56), new THREE.MeshBasicMaterial({color: 0x8a5f2c, fog: false})); lensRim.position.z = 0.001; lensGroup.add(lensRim);
-const ovC = document.createElement('canvas'); ovC.width = ovC.height = 256; const ovX = ovC.getContext('2d'), ovTex = new THREE.CanvasTexture(ovC); ovTex.colorSpace = THREE.SRGBColorSpace;
+const ovC = document.createElement('canvas'); ovC.width = ovC.height = 256; const ovX = ovC.getContext('2d'), ovTex = new THREE.CanvasTexture(ovC); ovTex.colorSpace = THREE.SRGBColorSpace; ovTex.generateMipmaps = false; ovTex.minFilter = THREE.LinearFilter;
 const lensOv = new THREE.Mesh(new THREE.CircleGeometry(LENS.radius, 48), new THREE.MeshBasicMaterial({map: ovTex, transparent: true, toneMapped: false, depthWrite: false, fog: false})); lensOv.position.z = 0.002; lensGroup.add(lensOv);
 /* moldura da lupa: imagem (aro e cabo) por cima do vidro ampliado */
 let lensArt = null;
@@ -766,8 +771,8 @@ function placeHud(){
 function layoutFlat(){
   if (!TOUCH) return;
   const d = 0.6, vh = 2 * d * Math.tan(camera.fov * DEG / 2), vw = vh * camera.aspect;
-  if (mode === 'prompt') { const w0 = 0.6, h0 = w0 * 580 / 1024, s = Math.min(0.9 * vw / w0, 0.86 * vh / h0, 1.6); promptPanel.mesh.position.set(0, 0, -d); promptPanel.mesh.rotation.set(0, 0, 0); promptPanel.mesh.scale.setScalar(s); }
-  else if (mode === 'inspect') { const w0 = 0.9, h0 = w0 * 800 / 1024, s = Math.min(0.46 * vw / w0, 0.94 * vh / h0, 1.6); inspPanel.mesh.position.set(vw / 2 - w0 * s / 2 - 0.02 * vw, 0, -d); inspPanel.mesh.rotation.set(0, 0, 0); inspPanel.mesh.scale.setScalar(s); }
+  if (mode === 'prompt') { const w0 = 0.6, h0 = w0 * 580 / 1024, s = Math.min(0.6 * vw / w0, 0.58 * vh / h0, 1.3); promptPanel.mesh.position.set(0, 0, -d); promptPanel.mesh.rotation.set(0, 0, 0); promptPanel.mesh.scale.setScalar(s); }
+  else if (mode === 'inspect') { const w0 = 0.9, h0 = w0 * 800 / 1024, s = Math.min(0.34 * vw / w0, 0.74 * vh / h0, 1.3); inspPanel.mesh.position.set(vw / 2 - w0 * s / 2 - 0.02 * vw, 0, -d); inspPanel.mesh.rotation.set(0, 0, 0); inspPanel.mesh.scale.setScalar(s); }
 }
 function attachHand(c){
   const h = c.userData.hand;
@@ -905,7 +910,7 @@ function updateLens(dt){
     if (focusing && handR && handR.userData.src && handR.userData.src.gamepad && performance.now() - hapticT > 90) { hapticT = performance.now(); try { const ha = handR.userData.src.gamepad.hapticActuators; if (ha && ha[0]) ha[0].pulse(0.08 + 0.4 * focusP, 60); } catch (e) {} }
     if (focusP >= 1 && focusIdx >= 0) onFocusDone(focusIdx);
   }
-  const q = Math.round(focusP * 100) / 100 + (focusing ? 0.001 : 0);
+  const q = Math.round(focusP * 40) / 40 + (focusing ? 0.001 : 0);
   if (q !== ovLast) { ovLast = q; drawLensOverlay(focusP, focusing); }
 }
 /* pré-aquece a lupa: compila os shaders e faz um primeiro desenho da vista ampliada ao carregar, para não haver um soluço quando a lupa aparece pela primeira vez */
@@ -919,15 +924,23 @@ function prewarmLens(){
     lensGroup.visible = vis[0]; handle.visible = vis[1];
   } catch (e) { console.warn('prewarm', e); }
 }
-function renderLens(){
-  if (!lensActive) return;
+let lensFrame = 0, lensSlow = false, slowCnt = 0;
+function renderLens(dt){
+  if (!lensActive) { lensSlow = false; slowCnt = 0; return; }
+  /* se o aparelho começar a perder fotogramas com a lupa aberta, a vista ampliada passa a atualizar-se de dois em dois fotogramas (até a lupa ser baixada) */
+  const hi = renderer.xr.isPresenting ? 0.0165 : 0.024; slowCnt = dt > hi ? slowCnt + 1 : Math.max(0, slowCnt - 1); if (slowCnt > 20) lensSlow = true;
+  if (lensSlow && (++lensFrame & 1)) return;
   const xr = renderer.xr.enabled, prev = renderer.getRenderTarget(), vis = hideInLens.map(o => o.visible);
   hideInLens.forEach(o => { o.visible = false; });
+  /* os exemplares fora do cone da lupa não se desenham na vista ampliada (os modelos animados têm sempre de ser desenhados, mesmo fora do campo) */
+  const hid = []; _v.copy(lensPosS).sub(headP).normalize(); const cone = lensCam.fov * DEG * 0.75 + 0.03;
+  animals.forEach(a => { if (!a.surf || !a.walker.visible) return; _w.copy(a.pos).sub(headP); const da = _w.length(); _w.normalize(); if (Math.acos(Math.min(1, _v.dot(_w))) > cone + Math.atan(0.1 / Math.max(da, 0.1))) { a.walker.visible = false; hid.push(a); } });
   const au = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;     // a lupa reutiliza as sombras (não as calcula duas vezes)
   renderer.xr.enabled = false; renderer.setRenderTarget(rt); renderer.render(scene, lensCam); renderer.setRenderTarget(prev); renderer.xr.enabled = xr; renderer.shadowMap.autoUpdate = au;
-  hideInLens.forEach((o, i) => { o.visible = vis[i]; });
+  hideInLens.forEach((o, i) => { o.visible = vis[i]; }); hid.forEach(a => { a.walker.visible = true; });
 }
 function onFocusDone(i){
+  TS.lens = false;
   const a = animals[i]; if (!a.found) { a.found = true; a.fact = foundCount; foundCount++; hud.redraw(); }
   mode = 'prompt'; if (AU && AU.buf.found) foundCommit(); else { audioFocus(0, false); chime(); } focusP = 0; focusIdx = -1;
   cardState = {fact: a.fact, n: Math.min(foundCount, NEED), final: allFound()};
@@ -954,7 +967,7 @@ function setLights(m){
 function enterInspector(){
   fadeTo(1, () => {
     saved.pos.copy(rig.position); saved.rotY = rig.rotation.y; captureCave(saved.rotY);
-    mode = 'inspect'; inspBase = null;
+    mode = 'inspect'; inspBase = null; TS.lens = false;
     cave.visible = false; animals.forEach(a => { a.walker.visible = false; }); hud.mesh.visible = false; signPanel.mesh.visible = false; insp.visible = true; inspPanel.mesh.visible = true;
     pivot.add(modelGroup); modelGroup.position.set(0, 0, 0);
     rig.position.copy(INSP_ORIGIN); rig.rotation.y = 0; viewYaw = 0; viewPitch = 0; rig.updateMatrixWorld(true); resetInspectorPose(); scene.background.set(0x060302);
@@ -1017,12 +1030,13 @@ function startTouch(){
 {
   const cvs = renderer.domElement;
   cvs.addEventListener('contextmenu', e => e.preventDefault());
+  lensBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (!TOUCH || !touchStarted || mode !== 'cave') return; audioInit(); TS.lens = !TS.lens; lensBtn.classList.add('used'); });      // o botão liga e desliga a lupa
   cvs.addEventListener('pointerdown', e => {
     if (!TOUCH || !touchStarted) return; audioInit(); try { cvs.setPointerCapture(e.pointerId); } catch (err) {}
     const P = {x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, moved: 0, role: 'ui'};
     if (mode === 'cave') {
       if (e.clientX < innerWidth * 0.5) { if (TS.stickId === null) { P.role = 'move'; TS.stickId = e.pointerId; jPlace(e.clientX, e.clientY, true); } else P.role = 'none'; }
-      else { if (TS.lookId === null) { P.role = 'look'; TS.lookId = e.pointerId; TS.lens = true; lensBtn.classList.add('used'); } else P.role = 'none'; }
+      else { if (TS.lookId === null) { P.role = 'look'; TS.lookId = e.pointerId; } else P.role = 'none'; }      // lado direito: só roda a vista
     }
     TS.map.set(e.pointerId, P);
   });
@@ -1031,12 +1045,16 @@ function startTouch(){
     const ddx = e.clientX - P.x, ddy = e.clientY - P.y; P.x = e.clientX; P.y = e.clientY; P.moved += Math.abs(ddx) + Math.abs(ddy);
     if (P.role === 'move') { let dx = P.x - P.x0, dy = P.y - P.y0; const len = Math.hypot(dx, dy); if (len > JR) { dx *= JR / len; dy *= JR / len; } TS.sx = dx / JR; TS.sy = dy / JR; jKnob.style.transform = 'translate(calc(-50% + ' + dx + 'px), calc(-50% + ' + dy + 'px))'; }
     else if (P.role === 'look') { viewYaw -= ddx * 0.0042; viewPitch = Math.max(-1.3, Math.min(1.3, viewPitch - ddy * 0.0042)); }
-    else if (P.role === 'ui' && mode === 'inspect') { _tq.setFromAxisAngle(UP, ddx * 0.009); pivot.quaternion.premultiply(_tq); camRightFlat(_R); _tq.setFromAxisAngle(_R, ddy * 0.009); pivot.quaternion.premultiply(_tq); pivot.quaternion.normalize(); }     // inspetor: arrastar roda o modelo
+    else if (P.role === 'ui' && mode === 'inspect') {
+      const ui = [...TS.map.values()].filter(q => q.role === 'ui');
+      if (ui.length >= 2) { const dd = Math.hypot(ui[0].x - ui[1].x, ui[0].y - ui[1].y); if (TS.pinch) pivot.scale.setScalar(Math.max(0.35, Math.min(2.4, pivot.scale.x * dd / TS.pinch))); TS.pinch = dd; }      // dois dedos: zoom
+      else { TS.pinch = 0; _tq.setFromAxisAngle(UP, ddx * 0.009); pivot.quaternion.premultiply(_tq); camRightFlat(_R); _tq.setFromAxisAngle(_R, ddy * 0.009); pivot.quaternion.premultiply(_tq); pivot.quaternion.normalize(); }     // um dedo: roda o modelo
+    }
   });
   const end = e => {
-    if (!TOUCH || !touchStarted) return; const P = TS.map.get(e.pointerId); if (!P) return; TS.map.delete(e.pointerId);
+    if (!TOUCH || !touchStarted) return; const P = TS.map.get(e.pointerId); if (!P) return; TS.map.delete(e.pointerId); TS.pinch = 0;
     if (P.role === 'move') { TS.stickId = null; jIdle(); }
-    else if (P.role === 'look') { TS.lookId = null; TS.lens = false; }
+    else if (P.role === 'look') { TS.lookId = null; }
     else if (P.role === 'ui' && e.type === 'pointerup' && P.moved < 12) {
       const p = activePanel(); if (p) { raycaster.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera); const k = aimKey(raycaster.intersectObjects([p.mesh], false)[0]); if (k) uiAction(k.id); }
     }
@@ -1091,7 +1109,7 @@ renderer.setAnimationLoop(() => {
     controllers.forEach(c => { const on = !!p && xr && (c.userData.hand === 'left' || c.userData.hand === 'right' || !c.userData.hand); c.userData.line.visible = on;
       if (on) { rayFrom(c); const hit = raycaster.intersectObjects([p.mesh], false)[0] || null; c.userData.line.scale.z = hit ? Math.max(0.05, hit.distance) : 2; const k = aimKey(hit); if (k) hov = k.id; } });
     if (p && xr) p.setHover(hov); }
-  renderLens();
+  renderLens(dt);
   if (xr || flatOn()) renderer.render(scene, camera);
 });
 function onResize(){
