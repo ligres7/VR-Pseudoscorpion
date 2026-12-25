@@ -187,8 +187,8 @@ function rockTextures(seed){                    // textura de rocha que se repet
 
 /* ------------------------- cena, câmara, renderer ------------------------- */
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x050302);
-scene.fog = new THREE.FogExp2(0x050302, 0.13);
+scene.background = new THREE.Color(0x01030a);
+scene.fog = new THREE.FogExp2(0x01030a, 0.13);
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.04, 80);
 const rig = new THREE.Group(); scene.add(rig); rig.add(camera);
 camera.position.set(0, 1.6, 0);
@@ -203,15 +203,15 @@ try { scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomE
 const NOENV = !scene.environment;
 
 /* luzes (todas existem sempre; só mudam de intensidade, para não recompilar shaders) */
-const HEMI_CAVE = 0.6;
-const hemi = new THREE.HemisphereLight(0x8a6a48, 0x120a05, HEMI_CAVE); scene.add(hemi);
-const lamp = new THREE.SpotLight(0xffe2b8, 30, 12, 0.5, 0.65, 1.4); lamp.target.position.set(0, 0, -5); scene.add(lamp.target);
+const HEMI_CAVE = 0.07;
+const hemi = new THREE.HemisphereLight(0x2a4f9a, 0x03060f, HEMI_CAVE); scene.add(hemi);
+const lamp = new THREE.SpotLight(0xc4dcff, 30, 12, 0.5, 0.65, 1.4); lamp.target.position.set(0, 0, -5); scene.add(lamp.target);
 /* luz da zona de interesse: foco quente por cima da laje; é ela que faz o animal projetar sombra na rocha (?noshadow desliga) */
 const SHADOWS = !Q.has('noshadow'), ZONE_I = 4.4;
 const zoneLight = new THREE.SpotLight(0xffb070, ZONE_I, 4.5, 0.8, 1, 2); scene.add(zoneLight, zoneLight.target);
 zoneLight.visible = false;      // a luz de zona foi retirada (era demasiado óbvia na parede); a lanterna chega
 if (false) { zoneLight.castShadow = true; zoneLight.shadow.mapSize.set(1024, 1024); zoneLight.shadow.camera.near = 0.25; zoneLight.shadow.camera.far = 3; zoneLight.shadow.bias = -0.0005; zoneLight.shadow.normalBias = 0.002; zoneLight.shadow.radius = 5; }
-const portalLight = new THREE.PointLight(0xffc890, 0, 7, 2); scene.add(portalLight);
+const portalLight = new THREE.PointLight(0x5cffd8, 0, 7, 2); scene.add(portalLight);
 const key = new THREE.DirectionalLight(0xffffff, 0); key.position.set(2, 4, 3); scene.add(key);
 const rim = new THREE.DirectionalLight(0xbfe9e4, 0); rim.position.set(-3, 2, -3); scene.add(rim);
 const inspLight = new THREE.PointLight(0xffa860, 0, 6, 2); scene.add(inspLight);
@@ -531,13 +531,24 @@ function loadModel(idx = 0, tried = []){
   });
 }
 
+/* ------------------------- contornos (estilo "wireframe" azul) ------------------------- */
+/* as linhas só se vêem bem onde a lanterna aponta (cone + distância); fora disso ficam quase apagadas, por isso a lanterna é essencial */
+const NEON = 0x2dffd0, OUTLINE_BASE = 0.022;
+const outlineU = {lp: {value: new THREE.Vector3()}, ld: {value: new THREE.Vector3(0, 0, -1)}, base: {value: OUTLINE_BASE}, col: {value: new THREE.Color(0x3d8bff)}};
+const outlineMat = new THREE.ShaderMaterial({
+  uniforms: outlineU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+  fragmentShader: 'varying vec3 vW; uniform vec3 lp; uniform vec3 ld; uniform vec3 col; uniform float base; void main(){ vec3 d = vW - lp; float L = length(d); float c = dot(d / max(L, 0.001), ld); float cone = smoothstep(0.86, 0.98, c); float fall = 1.0 / (1.0 + 0.3 * L * L); float a = base + cone * fall * 2.0; gl_FragColor = vec4(col * a, 1.0); }'
+});
+function addOutline(mesh, ang){ const eg = ang ? new THREE.EdgesGeometry(mesh.geometry, ang) : new THREE.WireframeGeometry(mesh.geometry); const l = new THREE.LineSegments(eg, outlineMat); l.position.copy(mesh.position); l.rotation.copy(mesh.rotation); l.scale.copy(mesh.scale); l.frustumCulled = false; l.renderOrder = 1; cave.add(l); return l; }
+
 /* ------------------------- a gruta (gerada por código) ------------------------- */
 const cave = new THREE.Group(); scene.add(cave);
 let rocks = null, sec = null, colliders = [], portal = null;
 const caveItems = [];
 function rockMaterial(seed, repU, repV){
   const t = rockTextures(seed); t.map.repeat.set(repU, repV); t.bump.repeat.set(repU, repV);
-  return new THREE.MeshStandardMaterial({map: t.map, bumpMap: t.bump, bumpScale: 1.4, vertexColors: true, roughness: 0.92, metalness: 0, envMapIntensity: 0, side: THREE.DoubleSide});
+  return new THREE.MeshStandardMaterial({map: t.map, bumpMap: t.bump, bumpScale: 1.4, vertexColors: true, color: new THREE.Color(0.16, 0.36, 0.95), roughness: 0.92, metalness: 0, envMapIntensity: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
 }
 const rockMats = {};
 function getRockMat(seed){ return rockMats[seed] || (rockMats[seed] = rockMaterial(seed, 1, 1)); }
@@ -565,9 +576,9 @@ function buildSection(i){
   for (let m = 0; m < M; m++) for (let j = 0; j < N; j++) { const a = m * (N + 1) + j, b = a + 1, c = a + N + 1, d = c + 1; idx.push(a, c, b, b, c, d); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3)); g.setIndex(idx); g.computeVertexNormals();
   const mat = rockMaterial(seed, 1, 1); mat.map.repeat.set(1, 1);
-  const tube = new THREE.Mesh(g, mat); tube.frustumCulled = false; cave.add(tube);
+  const tube = new THREE.Mesh(g, mat); tube.frustumCulled = false; cave.add(tube); addOutline(tube, 0);
   /* pontas da gruta: fundo escuro, gradiente radial de castanho (na borda) a preto puro (no centro), sem luz, sem reflexos e sem nevoeiro: dá a ideia de profundidade */
-  const CAP_BROWN = [0.0045, 0.0026, 0.0015], CAP_LEVELS = [1, 0.8, 0.6, 0.4, 0.2, 0.06];
+  const CAP_BROWN = [0.0008, 0.0022, 0.0055], CAP_LEVELS = [1, 0.8, 0.6, 0.4, 0.2, 0.06];
   [0, M].forEach(m => {
     const ring = []; let cx0 = 0, cy0 = 0, cz0 = 0;
     for (let j = 0; j < N; j++) { const k = (m * (N + 1) + j) * 3; ring.push([pos[k], pos[k + 1], pos[k + 2]]); cx0 += pos[k]; cy0 += pos[k + 1]; cz0 += pos[k + 2]; }
@@ -584,7 +595,7 @@ function buildSection(i){
   const rm = getRockMat(seed + 100);
   function cone(x, y, z, r, h, up){ const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 8, 3), rm); const p = c.geometry.attributes.position, cl = new Float32Array(p.count * 3).fill(0.62); c.geometry.setAttribute('color', new THREE.BufferAttribute(cl, 3));
     for (let k = 0; k < p.count; k++) { const w = 1 + 0.25 * (n3(p.getX(k) * 9 + x, p.getY(k) * 9, p.getZ(k) * 9) - 0.5); p.setX(k, p.getX(k) * w); p.setZ(k, p.getZ(k) * w); }
-    c.position.set(x, y + (up ? h / 2 - 0.05 : -h / 2 + 0.05), z); if (!up) c.rotation.x = Math.PI; cave.add(c); }
+    c.position.set(x, y + (up ? h / 2 - 0.05 : -h / 2 + 0.05), z); if (!up) c.rotation.x = Math.PI; cave.add(c); addOutline(c, 0); }
   let rs = seed * 9301 + 49297; const rnd = () => { rs = (rs * 9301 + 49297) % 233280; return rs / 233280; };
   for (let k = 0; k < 26; k++) {               // estalactites
     const z = sec.zMin + 1.5 + rnd() * (S.len - 3), xt = cX(z) + (rnd() * 2 - 1) * 0.6 * Af(z); let best = null, bd = 1e9;
@@ -598,7 +609,7 @@ function buildSection(i){
   for (let k = 0; k < 16; k++) {               // pedras pequenas
     const z = sec.zMin + 1 + rnd() * (S.len - 2), x = cX(z) + (rnd() * 2 - 1) * sec.halfW(z) * 1.1, r = 0.06 + rnd() * 0.16, ic = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), rm), p = ic.geometry.attributes.position;
     for (let q = 0; q < p.count; q++) { const s = 1 + 0.35 * (n3(p.getX(q) * 6 + k, p.getY(q) * 6, p.getZ(q) * 6) - 0.5); p.setXYZ(q, p.getX(q) * s, p.getY(q) * s * 0.7, p.getZ(q) * s); }
-    ic.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(0.6), 3)); ic.geometry.computeVertexNormals(); ic.position.set(x, r * 0.35, z); cave.add(ic);
+    ic.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(0.6), 3)); ic.geometry.computeVertexNormals(); ic.position.set(x, r * 0.35, z); cave.add(ic); addOutline(ic, 0);
   }
   /* tube recebe sombras (a do animal na parede/chão) */
   tube.receiveShadow = true;
@@ -619,7 +630,7 @@ function buildSection(i){
       const ax = cX(az) + side * sec.halfW(az) * 0.4, rg = new THREE.IcosahedronGeometry(0.55, 3), rp = rg.attributes.position;
       for (let q = 0; q < rp.count; q++) { const x = rp.getX(q), y = rp.getY(q), z = rp.getZ(q), k = 1 + 0.3 * (n3(x * 3 + i * 5, y * 3, z * 3 + seed) - 0.5); rp.setXYZ(q, x * 1.25 * k, y * 0.75 * k, z * k); }
       rg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(rp.count * 3).fill(0.66), 3)); rg.computeVertexNormals();
-      const rm2 = new THREE.Mesh(rg, rm); rm2.position.set(ax, 0.12, az); rm2.receiveShadow = true; cave.add(rm2); rm2.updateMatrixWorld(true); colliders.push({x: ax, z: az, r: 0.7});
+      const rm2 = new THREE.Mesh(rg, rm); rm2.position.set(ax, 0.12, az); rm2.receiveShadow = true; cave.add(rm2); addOutline(rm2, 0); rm2.updateMatrixWorld(true); colliders.push({x: ax, z: az, r: 0.7});
       surf = [rm2]; hit = castSurf(surf, new V3(ax, 2, az), new V3(0, -1, 0), 3);
     }
     if (!hit) hit = {p: new V3(cX(az), 0.02, az), n: new V3(0, 1, 0)};
@@ -654,14 +665,15 @@ function buildSection(i){
       for (let ri = 0; ri < rings; ri++) for (let j = 0; j < segs; j++) { const a0 = ri * segs + j, b0 = ri * segs + (j + 1) % segs, c0 = (ri + 1) * segs + j, d0 = (ri + 1) * segs + (j + 1) % segs; id2.push(a0, b0, c0, b0, d0, c0); }
       const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(pos2, 3)); gg.setIndex(id2); return gg;
     }
-    const glow = {color: 0xd68c3f, transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4};
-    const ring = new THREE.Mesh(discGeo(0.55, 0.62, 1, 44), new THREE.MeshBasicMaterial(Object.assign({opacity: 0.45}, glow))); ring.renderOrder = 2; cave.add(ring);
-    const fill = new THREE.Mesh(discGeo(0.0, 0.55, 3, 24), new THREE.MeshBasicMaterial(Object.assign({opacity: 0.05}, glow))); fill.renderOrder = 1; cave.add(fill); markers.push({a, ring, fill, ph: i * 2.1});
+    const glow = {color: NEON, transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4};
+    const ring = new THREE.Mesh(discGeo(0.53, 0.63, 1, 44), new THREE.MeshBasicMaterial(Object.assign({opacity: 0.9}, glow))); ring.renderOrder = 2; cave.add(ring);
+    const halo = new THREE.Mesh(discGeo(0.62, 0.78, 1, 44), new THREE.MeshBasicMaterial(Object.assign({opacity: 0.18}, glow))); halo.renderOrder = 2; cave.add(halo);
+    const fill = new THREE.Mesh(discGeo(0.0, 0.55, 3, 24), new THREE.MeshBasicMaterial(Object.assign({opacity: 0.09}, glow))); fill.renderOrder = 1; cave.add(fill); markers.push({a, ring, fill, halo, ph: i * 2.1});
   });
   foundCount = 0; inspSeen = false; focusIdx = -1; hud.redraw(); lightA = null;
   zoneLight.intensity = 0;
   /* portal para a secção seguinte (só aparece depois de observar o animal) */
-  const pc = document.createElement('canvas'); pc.width = pc.height = 256; { const x = pc.getContext('2d'), gr = x.createRadialGradient(128, 128, 0, 128, 128, 128); gr.addColorStop(0, 'rgba(255,214,160,0.95)'); gr.addColorStop(0.4, 'rgba(255,170,90,0.45)'); gr.addColorStop(1, 'rgba(255,140,60,0)'); x.fillStyle = gr; x.fillRect(0, 0, 256, 256);
+  const pc = document.createElement('canvas'); pc.width = pc.height = 256; { const x = pc.getContext('2d'), gr = x.createRadialGradient(128, 128, 0, 128, 128, 128); gr.addColorStop(0, 'rgba(190,255,240,0.95)'); gr.addColorStop(0.4, 'rgba(45,255,208,0.45)'); gr.addColorStop(1, 'rgba(255,140,60,0)'); x.fillStyle = gr; x.fillRect(0, 0, 256, 256);
     x.fillStyle = '#fff'; x.font = '700 30px ' + FONT; x.textAlign = 'center'; x.fillText('Seguir ›', 128, 122); }
   const pt = new THREE.CanvasTexture(pc); pt.colorSpace = THREE.SRGBColorSpace;
   const pz = sec.zMin + 1.4; portal = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), new THREE.MeshBasicMaterial({map: pt, transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending}));
@@ -693,7 +705,7 @@ function captureCave(rotY){
   /* para o fundo parecer a gruta (e não manchas laranja): sem os brilhos aditivos (círculo, portal), sem a lanterna nem a luz da zona, com mais luz ambiente e menos nevoeiro */
   const addv = []; cave.traverse(o => { if (o.material && o.material.blending === THREE.AdditiveBlending && o.visible) { addv.push(o); o.visible = false; } });
   const sv = {lamp: lamp.intensity, zone: zoneLight.intensity, portal: portalLight.intensity, hemi: hemi.intensity, fog: scene.fog.density};
-  const hg = hemi.groundColor.getHex(); lamp.intensity = 0; zoneLight.intensity = 0; portalLight.intensity = 0; hemi.intensity = 3.2; hemi.groundColor.set(0x7a5c3e); scene.fog.density = 0.04;
+  const hg = hemi.groundColor.getHex(); lamp.intensity = 0; zoneLight.intensity = 0; portalLight.intensity = 0; hemi.intensity = 3.2; hemi.groundColor.set(0x2a4a7e); scene.fog.density = 0.04;
   const xr = renderer.xr.enabled, au = renderer.shadowMap.autoUpdate; renderer.xr.enabled = false; renderer.shadowMap.autoUpdate = false;
   headWorld(headP); cubeCam.position.copy(headP); cubeCam.rotation.set(0, rotY, 0); cubeCam.updateMatrixWorld(true);
   cubeCam.update(renderer, scene);
@@ -995,7 +1007,7 @@ function enterInspector(){
     mode = 'inspect'; inspBase = null; TS.lens = false;
     cave.visible = false; animals.forEach(a => { a.walker.visible = false; }); hud.mesh.visible = false; signPanel.mesh.visible = false; insp.visible = true; inspPanel.mesh.visible = true;
     pivot.add(modelGroup); modelGroup.position.set(0, 0, 0);
-    rig.position.copy(INSP_ORIGIN); rig.rotation.y = 0; viewYaw = 0; viewPitch = 0; rig.updateMatrixWorld(true); resetInspectorPose(); scene.background.set(0x060302);
+    rig.position.copy(INSP_ORIGIN); rig.rotation.y = 0; viewYaw = 0; viewPitch = 0; rig.updateMatrixWorld(true); resetInspectorPose(); scene.background.set(0x02050c);
     animOn = true; walkOn = false; setLights('inspect'); syncAnim(); inspPanel.redraw(); audioFocus(0, false); fadeTo(0);
   });
 }
@@ -1120,14 +1132,14 @@ renderer.setAnimationLoop(() => {
       portal.material.opacity = 0.75 + 0.25 * Math.sin(t0 * 2.5); headWorld(headP); portal.lookAt(headP.x, 1.2, headP.z); portal.rotation.x = 0; portal.rotation.z = 0;
       if (Math.hypot(headP.x - portal.position.x, headP.z - portal.position.z) < 1.1 && fade.to === 0) { sectionDone = false; nextSection(); }
     }
-    markers.forEach(m => { const f = m.a.found; m.ring.material.opacity = (f ? 0.1 : 0.45) + 0.12 * Math.sin(t0 * 2 + m.ph); m.fill.material.opacity = f ? 0.01 : 0.05; });
+    markers.forEach(m => { const f = m.a.found; m.ring.material.opacity = (f ? 0.14 : 0.9) + (f ? 0.02 : 0.1) * Math.sin(t0 * 2 + m.ph); m.halo.material.opacity = f ? 0.02 : 0.16 + 0.08 * Math.sin(t0 * 2 + m.ph); m.fill.material.opacity = f ? 0.01 : 0.09; });
     updateZoneLight(dt); placeHud();
     audioAmbient();
   }
   layoutFlat(); tuiUpdate();
   lampBody.visible = mode !== 'inspect';                          // a lanterna não aparece no inspetor
   /* lanterna: na mão esquerda (ou à frente da câmara no computador) */
-  { const src = (handL && xr) ? handL : camera; src.updateWorldMatrix(true, false); lamp.position.setFromMatrixPosition(src.matrixWorld); if (src === camera && !TOUCH) lamp.position.add(_w.set(-0.28, -0.15, 0).transformDirection(src.matrixWorld).multiplyScalar(0.32)); _v.set(0, 0, -1).transformDirection(src.matrixWorld); lamp.target.position.copy(lamp.position).addScaledVector(_v, 5); lamp.target.updateMatrixWorld(); }
+  { const src = (handL && xr) ? handL : camera; src.updateWorldMatrix(true, false); lamp.position.setFromMatrixPosition(src.matrixWorld); if (src === camera && !TOUCH) lamp.position.add(_w.set(-0.28, -0.15, 0).transformDirection(src.matrixWorld).multiplyScalar(0.32)); _v.set(0, 0, -1).transformDirection(src.matrixWorld); lamp.target.position.copy(lamp.position).addScaledVector(_v, 5); lamp.target.updateMatrixWorld(); outlineU.lp.value.copy(lamp.position); outlineU.ld.value.copy(_v); outlineU.base.value = mode === 'cave' ? OUTLINE_BASE : 0.0; }
   vignette.material.opacity = Math.min(1, moveAmt * 0.85 + turnFlash * 0.5);
   /* raios dos comandos só quando há um painel para apontar; hover */
   { const p = activePanel(); let hov = null;
