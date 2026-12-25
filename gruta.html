@@ -203,15 +203,20 @@ try { scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomE
 const NOENV = !scene.environment;
 
 /* luzes (todas existem sempre; só mudam de intensidade, para não recompilar shaders) */
-const HEMI_CAVE = 1.1;
+const LAMP_CONE = parseFloat(Q.get('cone')) || 0.68;      // abertura do feixe da lanterna em radianos (?cone=0.9 mais largo, ?cone=0.5 mais estreito)
+const LAMP_I = parseFloat(Q.get('lamp')) || 80;      // intensidade da lanterna (afina-se com ?lamp=4, ?lamp=8, ...)
+const HEMI_CAVE = parseFloat(Q.get('hemi')) || 0.15;
 const hemi = new THREE.HemisphereLight(0x2f58c8, 0x050b24, HEMI_CAVE); scene.add(hemi);
-const lamp = new THREE.SpotLight(0xffd9a8, 36, 12, 0.5, 0.65, 1.4); lamp.target.position.set(0, 0, -5); scene.add(lamp.target);
+const lamp = new THREE.SpotLight(0xffd9a8, LAMP_I, 14, LAMP_CONE, 0.95, 1.3); lamp.target.position.set(0, 0, -5); scene.add(lamp.target);
 /* luz da zona de interesse: foco quente por cima da laje; é ela que faz o animal projetar sombra na rocha (?noshadow desliga) */
 const SHADOWS = !Q.has('noshadow'), ZONE_I = 4.4;
 const zoneLight = new THREE.SpotLight(0xffb070, ZONE_I, 4.5, 0.8, 1, 2); scene.add(zoneLight, zoneLight.target);
 zoneLight.visible = false;      // a luz de zona foi retirada (era demasiado óbvia na parede); a lanterna chega
 if (false) { zoneLight.castShadow = true; zoneLight.shadow.mapSize.set(1024, 1024); zoneLight.shadow.camera.near = 0.25; zoneLight.shadow.camera.far = 3; zoneLight.shadow.bias = -0.0005; zoneLight.shadow.normalBias = 0.002; zoneLight.shadow.radius = 5; }
 const portalLight = new THREE.PointLight(0x5cffd8, 0, 7, 2); scene.add(portalLight);
+/* luz própria da lupa: só acende durante o desenho da vista ampliada (a intensidade passa de 0 a LENS_LIGHT e volta a 0), por isso a lupa mostra sempre o que tem à frente, mesmo fora da lanterna */
+const LENS_LIGHT = parseFloat(Q.get('lenslight')) || 7, LENS_HEMI = 0.3;
+const lensLamp = new THREE.SpotLight(0xe6eeff, 0, 12, 0.3, 0.7, 1.2); scene.add(lensLamp, lensLamp.target);
 const key = new THREE.DirectionalLight(0xffffff, 0); key.position.set(2, 4, 3); scene.add(key);
 const rim = new THREE.DirectionalLight(0xbfe9e4, 0); rim.position.set(-3, 2, -3); scene.add(rim);
 const inspLight = new THREE.PointLight(0xffa860, 0, 6, 2); scene.add(inspLight);
@@ -539,9 +544,10 @@ let rocks = null, sec = null, colliders = [], portal = null;
 const caveItems = [];
 function rockMaterial(seed, repU, repV){
   const t = rockTextures(seed); t.map.repeat.set(repU, repV); t.bump.repeat.set(repU, repV);
-  return new THREE.MeshStandardMaterial({map: t.map, bumpMap: t.bump, bumpScale: 1.4, vertexColors: true, color: new THREE.Color(0.6, 0.8, 1.6), roughness: 0.92, metalness: 0, envMapIntensity: 0, side: THREE.DoubleSide});
+  if (Q.has('bump')) return new THREE.MeshStandardMaterial({map: t.map, bumpMap: t.bump, bumpScale: 1.4, vertexColors: true, color: new THREE.Color(0.26, 0.42, 1.25), roughness: 0.92, metalness: 0, envMapIntensity: 0, side: THREE.DoubleSide});
+  return new THREE.MeshLambertMaterial({map: t.map, vertexColors: true, color: new THREE.Color(0.26, 0.42, 1.25), side: THREE.DoubleSide});   // sem relevo/brilho: mais leve e igual em qualquer placa gráfica
 }
-const rockMats = {};
+const rockMats = {}; let propMat = null;
 function getRockMat(seed){ return rockMats[seed] || (rockMats[seed] = rockMaterial(seed, 1, 1)); }
 function disposeGroup(g){ g.traverse(o => { if (o.geometry) o.geometry.dispose(); }); while (g.children.length) g.remove(g.children[0]); }
 
@@ -583,9 +589,14 @@ function buildSection(i){
     const cap = new THREE.Mesh(cg, new THREE.MeshBasicMaterial({vertexColors: true, fog: false, side: THREE.DoubleSide, toneMapped: false})); cap.frustumCulled = false; cave.add(cap);
   });
   /* chão com uma textura a mais (o mesmo material já cobre) — estalactites e estalagmites */
-  const rm = getRockMat(seed + 100);
+  /* estalactites, estalagmites e pedras: textura de rocha, só iluminada pela lanterna, com luz "envolvente" (o lado oposto à lanterna não fica preto de um corte só) */
+  const rm = propMat || (propMat = (() => {
+    const t = rockTextures(seed + 100), m = new THREE.MeshLambertMaterial({map: t.map, vertexColors: true, color: new THREE.Color(0.36, 0.58, 1.7), side: THREE.DoubleSide});
+    m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <lights_lambert_pars_fragment>', THREE.ShaderChunk.lights_lambert_pars_fragment.replace('float dotNL = saturate( dot( geometryNormal, directLight.direction ) );', 'float dotNL = pow( saturate( dot( geometryNormal, directLight.direction ) * 0.5 + 0.5 ), 0.75 );')); };
+    m.customProgramCacheKey = () => 'prop-wrap'; return m; })());
   function cone(x, y, z, r, h, up){ const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 8, 3), rm); const p = c.geometry.attributes.position, cl = new Float32Array(p.count * 3).fill(0.62); c.geometry.setAttribute('color', new THREE.BufferAttribute(cl, 3));
     for (let k = 0; k < p.count; k++) { const w = 1 + 0.25 * (n3(p.getX(k) * 9 + x, p.getY(k) * 9, p.getZ(k) * 9) - 0.5); p.setX(k, p.getX(k) * w); p.setZ(k, p.getZ(k) * w); }
+    c.geometry.computeVertexNormals();
     c.position.set(x, y + (up ? h / 2 - 0.05 : -h / 2 + 0.05), z); if (!up) c.rotation.x = Math.PI; cave.add(c); }
   let rs = seed * 9301 + 49297; const rnd = () => { rs = (rs * 9301 + 49297) % 233280; return rs / 233280; };
   for (let k = 0; k < 26; k++) {               // estalactites
@@ -727,14 +738,14 @@ function applyLensArt(img){
     const W = img.naturalWidth, H = img.naturalHeight, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(img, 0, 0);
     const d = x.getImageData(0, 0, W, H), p = d.data, cx = LENS_ART.cx * W, cy = LENS_ART.cy * H, ri = LENS_ART.ri * W;
     const hole = p[(Math.round(cy) * W + Math.round(cx)) * 4 + 3] > 8;                 // se o interior não for transparente, abre-se o vidro
-    const BASE = 50;                                                                    // cor do aro nas margens (evita o branco do contorno)
+    const BASE = 26;                                                                    // cor do aro nas margens (evita o branco do contorno)
     for (let i = 0, n = W * H; i < n; i++) {
       const o = i * 4, al = p[o + 3]; let inside = false;
       if (hole) { const px = i % W, py = (i / W) | 0; inside = Math.hypot(px - cx, py - cy) < ri; }
       if (inside || al < 128) { p[o] = p[o + 1] = p[o + 2] = BASE; p[o + 3] = 0; continue; }          // fora do aro: transparente, mas com a cor do aro (sem franja branca)
       p[o + 3] = 255;                                                                   // aro totalmente opaco
       if (al < 250) { p[o] = p[o + 1] = p[o + 2] = BASE; }                              // pixels do contorno (os brancos) ficam com a cor do aro
-      else { p[o] = p[o] * 0.8 + 4; p[o + 1] = p[o + 1] * 0.8 + 3; p[o + 2] = p[o + 2] * 0.8 + 2; }   // tom da moldura (mais escuro = números mais baixos)
+      else { p[o] = p[o] * 0.5 + 2; p[o + 1] = p[o + 1] * 0.5 + 1.5; p[o + 2] = p[o + 2] * 0.5 + 1; }   // tom da moldura (mais escuro = números mais baixos)
     }
     const flip = new Uint8Array(W * H * 4); for (let y = 0; y < H; y++) flip.set(p.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
     const tex = new THREE.DataTexture(flip, W, H, THREE.RGBAFormat); tex.colorSpace = THREE.SRGBColorSpace; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter; tex.anisotropy = 8; tex.needsUpdate = true;
@@ -943,27 +954,32 @@ function updateLens(dt){
 /* pré-aquece a lupa: compila os shaders e faz um primeiro desenho da vista ampliada ao carregar, para não haver um soluço quando a lupa aparece pela primeira vez */
 function prewarmLens(){
   try {
-    const vis = [lensGroup.visible, handle.visible]; lensGroup.visible = true; handle.visible = true;
+    const vis = [lensGroup.visible, handle.visible, lensProg.visible]; lensGroup.visible = true; handle.visible = true; lensProg.visible = true;      // o anel de progresso também (o seu shader só era compilado na primeira vez que se apontava a um animal)
     renderer.compile(scene, camera); renderer.initTexture(ovTex);
     const xr = renderer.xr.enabled, prev = renderer.getRenderTarget(); renderer.xr.enabled = false;
     lensCam.position.set(0, 1.6, 1.2); lensCam.lookAt(0, 1.4, -3); lensCam.fov = 10; lensCam.updateProjectionMatrix();
     renderer.setRenderTarget(rt); renderer.render(scene, lensCam); renderer.setRenderTarget(prev); renderer.xr.enabled = xr;
-    lensGroup.visible = vis[0]; handle.visible = vis[1];
+    lensGroup.visible = vis[0]; handle.visible = vis[1]; lensProg.visible = vis[2];
   } catch (e) { console.warn('prewarm', e); }
 }
-let lensFrame = 0, lensSlow = false, slowCnt = 0;
+let lensFrame = 0, lensSlow = false, slowCnt = 0, warmN = 0; const LENS_WARM = Q.get('lenswarm') !== '0';
 function renderLens(dt){
-  if (!lensActive) { lensSlow = false; slowCnt = 0; return; }
-  /* se o aparelho começar a perder fotogramas com a lupa aberta, a vista ampliada passa a atualizar-se de dois em dois fotogramas (até a lupa ser baixada) */
-  const hi = renderer.xr.isPresenting ? 0.0165 : 0.024; slowCnt = dt > hi ? slowCnt + 1 : Math.max(0, slowCnt - 1); if (slowCnt > 20) lensSlow = true;
-  if (lensSlow && (++lensFrame & 1)) return;
+  /* a lupa fica sempre "ativa", mas invisível: quando está baixada desenha a vista ampliada só de vez em quando (cerca de 3 vezes por segundo), para a placa gráfica já ter tudo quente quando a levantas (?lenswarm=0 desliga) */
+  if (!lensActive) { lensSlow = false; slowCnt = 0; if (!LENS_WARM || mode !== 'cave' || (++warmN % 20)) return; }
+  else {
+    /* se o aparelho começar a perder fotogramas com a lupa aberta, a vista ampliada passa a atualizar-se de dois em dois fotogramas (até a lupa ser baixada) */
+    const hi = renderer.xr.isPresenting ? 0.0165 : 0.024; slowCnt = dt > hi ? slowCnt + 1 : Math.max(0, slowCnt - 1); if (slowCnt > 20) lensSlow = true;
+    if (lensSlow && (++lensFrame & 1)) return;
+  }
   const xr = renderer.xr.enabled, prev = renderer.getRenderTarget(), vis = hideInLens.map(o => o.visible);
   hideInLens.forEach(o => { o.visible = false; });
   /* os exemplares fora do cone da lupa não se desenham na vista ampliada (os modelos animados têm sempre de ser desenhados, mesmo fora do campo) */
   const hid = []; _v.copy(lensPosS).sub(headP).normalize(); const cone = lensCam.fov * DEG * 0.75 + 0.03;
   animals.forEach(a => { if (!a.surf || !a.walker.visible) return; _w.copy(a.pos).sub(headP); const da = _w.length(); _w.normalize(); if (Math.acos(Math.min(1, _v.dot(_w))) > cone + Math.atan(0.1 / Math.max(da, 0.1))) { a.walker.visible = false; hid.push(a); } });
+  lensCam.updateWorldMatrix(true, false); lensLamp.position.setFromMatrixPosition(lensCam.matrixWorld); _w.set(0, 0, -1).transformDirection(lensCam.matrixWorld); lensLamp.target.position.copy(lensLamp.position).addScaledVector(_w, 4); lensLamp.target.updateMatrixWorld();
+  const hemiBak = hemi.intensity; lensLamp.intensity = LENS_LIGHT; hemi.intensity = Math.max(hemi.intensity, LENS_HEMI);
   const au = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;     // a lupa reutiliza as sombras (não as calcula duas vezes)
-  renderer.xr.enabled = false; renderer.setRenderTarget(rt); renderer.render(scene, lensCam); renderer.setRenderTarget(prev); renderer.xr.enabled = xr; renderer.shadowMap.autoUpdate = au;
+  renderer.xr.enabled = false; renderer.setRenderTarget(rt); renderer.render(scene, lensCam); renderer.setRenderTarget(prev); renderer.xr.enabled = xr; renderer.shadowMap.autoUpdate = au; lensLamp.intensity = 0; hemi.intensity = hemiBak;
   hideInLens.forEach((o, i) => { o.visible = vis[i]; }); hid.forEach(a => { a.walker.visible = true; });
 }
 function onFocusDone(i){
@@ -990,7 +1006,7 @@ function resetInspectorPose(){
 function setLights(m){
   setLook(m === 'inspect');
   if (m === 'inspect') { hemi.intensity = 1.1; lamp.intensity = 0; zoneLight.intensity = 0; portalLight.intensity = 0; key.intensity = NOENV ? 2.4 : 1.1; rim.intensity = NOENV ? 1.2 : 0.6; inspLight.intensity = 8; scene.fog.density = 0.03; setEnvLevel(1); }
-  else { hemi.intensity = HEMI_CAVE; lamp.intensity = 36; zoneLight.intensity = ZONE_I; key.intensity = 0; rim.intensity = 0; inspLight.intensity = 0; scene.fog.density = 0.13; setEnvLevel(0.4); }
+  else { hemi.intensity = HEMI_CAVE; lamp.intensity = LAMP_I; zoneLight.intensity = ZONE_I; key.intensity = 0; rim.intensity = 0; inspLight.intensity = 0; scene.fog.density = 0.13; setEnvLevel(0.4); }
 }
 function enterInspector(){
   fadeTo(1, () => {
@@ -1106,6 +1122,8 @@ renderer.xr.addEventListener('sessionend', () => { if (!PREVIEW) $('lobby').clas
 
 /* ------------------------- ciclo de desenho ------------------------- */
 const clock = new THREE.Clock(); let t0 = 0;
+hideInLens.push(signPanel.mesh, promptPanel.mesh, inspPanel.mesh, hud.mesh);      // as caixas de texto não aparecem dentro da lupa
+const PERF = Q.has('perf');      // ?perf: escreve na consola os quadros lentos e o que se passava
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1); t0 += dt;
   if (!ready) { if (renderer.xr.isPresenting || flatOn()) renderer.render(scene, camera); return; }
@@ -1137,8 +1155,11 @@ renderer.setAnimationLoop(() => {
     controllers.forEach(c => { const on = !!p && xr && (c.userData.hand === 'left' || c.userData.hand === 'right' || !c.userData.hand); c.userData.line.visible = on;
       if (on) { rayFrom(c); const hit = raycaster.intersectObjects([p.mesh], false)[0] || null; c.userData.line.scale.z = hit ? Math.max(0.05, hit.distance) : 2; const k = aimKey(hit); if (k) hov = k.id; } });
     if (p && xr) p.setHover(hov); }
+  const _p0 = PERF ? performance.now() : 0;
   renderLens(dt);
+  const _p1 = PERF ? performance.now() : 0;
   if (xr || flatOn()) renderer.render(scene, camera);
+  if (PERF) { const _p2 = performance.now(); if (_p1 - _p0 > 8 || _p2 - _p1 > 12 || dt > 0.045) console.warn('[perf] quadro ' + Math.round(dt * 1000) + 'ms | lupa(CPU) ' + (_p1 - _p0).toFixed(1) + 'ms | cena(CPU) ' + (_p2 - _p1).toFixed(1) + 'ms | lupaAtiva=' + lensActive + ' levantada=' + raised + ' apontar=' + focusing + ' programas=' + renderer.info.programs.length + ' texturas=' + renderer.info.memory.textures + ' geometrias=' + renderer.info.memory.geometries); }
 });
 function onResize(){
   camera.aspect = innerWidth / innerHeight; if (TOUCH && !renderer.xr.isPresenting) camera.fov = innerWidth < innerHeight ? 78 : 60; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
