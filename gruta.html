@@ -187,8 +187,8 @@ function rockTextures(seed){                    // textura de rocha que se repet
 
 /* ------------------------- cena, câmara, renderer ------------------------- */
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x01030a);
-scene.fog = new THREE.FogExp2(0x01030a, 0.13);
+scene.background = new THREE.Color(0x000000);
+scene.fog = new THREE.FogExp2(0x000000, 0.16);
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.04, 80);
 const rig = new THREE.Group(); scene.add(rig); rig.add(camera);
 camera.position.set(0, 1.6, 0);
@@ -203,9 +203,9 @@ try { scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomE
 const NOENV = !scene.environment;
 
 /* luzes (todas existem sempre; só mudam de intensidade, para não recompilar shaders) */
-const HEMI_CAVE = 0.07;
-const hemi = new THREE.HemisphereLight(0x2a4f9a, 0x03060f, HEMI_CAVE); scene.add(hemi);
-const lamp = new THREE.SpotLight(0xc4dcff, 30, 12, 0.5, 0.65, 1.4); lamp.target.position.set(0, 0, -5); scene.add(lamp.target);
+const HEMI_CAVE = 1.1;
+const hemi = new THREE.HemisphereLight(0x2f58c8, 0x050b24, HEMI_CAVE); scene.add(hemi);
+const lamp = new THREE.SpotLight(0xffd9a8, 36, 12, 0.5, 0.65, 1.4); lamp.target.position.set(0, 0, -5); scene.add(lamp.target);
 /* luz da zona de interesse: foco quente por cima da laje; é ela que faz o animal projetar sombra na rocha (?noshadow desliga) */
 const SHADOWS = !Q.has('noshadow'), ZONE_I = 4.4;
 const zoneLight = new THREE.SpotLight(0xffb070, ZONE_I, 4.5, 0.8, 1, 2); scene.add(zoneLight, zoneLight.target);
@@ -531,16 +531,7 @@ function loadModel(idx = 0, tried = []){
   });
 }
 
-/* ------------------------- contornos (estilo "wireframe" azul) ------------------------- */
-/* as linhas só se vêem bem onde a lanterna aponta (cone + distância); fora disso ficam quase apagadas, por isso a lanterna é essencial */
-const NEON = 0x2dffd0, OUTLINE_BASE = 0.022;
-const outlineU = {lp: {value: new THREE.Vector3()}, ld: {value: new THREE.Vector3(0, 0, -1)}, base: {value: OUTLINE_BASE}, col: {value: new THREE.Color(0x3d8bff)}};
-const outlineMat = new THREE.ShaderMaterial({
-  uniforms: outlineU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-  vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
-  fragmentShader: 'varying vec3 vW; uniform vec3 lp; uniform vec3 ld; uniform vec3 col; uniform float base; void main(){ vec3 d = vW - lp; float L = length(d); float c = dot(d / max(L, 0.001), ld); float cone = smoothstep(0.86, 0.98, c); float fall = 1.0 / (1.0 + 0.3 * L * L); float a = base + cone * fall * 2.0; gl_FragColor = vec4(col * a, 1.0); }'
-});
-function addOutline(mesh, ang){ const eg = ang ? new THREE.EdgesGeometry(mesh.geometry, ang) : new THREE.WireframeGeometry(mesh.geometry); const l = new THREE.LineSegments(eg, outlineMat); l.position.copy(mesh.position); l.rotation.copy(mesh.rotation); l.scale.copy(mesh.scale); l.frustumCulled = false; l.renderOrder = 1; cave.add(l); return l; }
+const NEON = 0x2dffd0;   // cor néon dos círculos de observação
 
 /* ------------------------- a gruta (gerada por código) ------------------------- */
 const cave = new THREE.Group(); scene.add(cave);
@@ -548,7 +539,7 @@ let rocks = null, sec = null, colliders = [], portal = null;
 const caveItems = [];
 function rockMaterial(seed, repU, repV){
   const t = rockTextures(seed); t.map.repeat.set(repU, repV); t.bump.repeat.set(repU, repV);
-  return new THREE.MeshStandardMaterial({map: t.map, bumpMap: t.bump, bumpScale: 1.4, vertexColors: true, color: new THREE.Color(0.16, 0.36, 0.95), roughness: 0.92, metalness: 0, envMapIntensity: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
+  return new THREE.MeshStandardMaterial({map: t.map, bumpMap: t.bump, bumpScale: 1.4, vertexColors: true, color: new THREE.Color(0.6, 0.8, 1.6), roughness: 0.92, metalness: 0, envMapIntensity: 0, side: THREE.DoubleSide});
 }
 const rockMats = {};
 function getRockMat(seed){ return rockMats[seed] || (rockMats[seed] = rockMaterial(seed, 1, 1)); }
@@ -576,9 +567,9 @@ function buildSection(i){
   for (let m = 0; m < M; m++) for (let j = 0; j < N; j++) { const a = m * (N + 1) + j, b = a + 1, c = a + N + 1, d = c + 1; idx.push(a, c, b, b, c, d); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3)); g.setIndex(idx); g.computeVertexNormals();
   const mat = rockMaterial(seed, 1, 1); mat.map.repeat.set(1, 1);
-  const tube = new THREE.Mesh(g, mat); tube.frustumCulled = false; cave.add(tube); addOutline(tube, 0);
+  const tube = new THREE.Mesh(g, mat); tube.frustumCulled = false; cave.add(tube);
   /* pontas da gruta: fundo escuro, gradiente radial de castanho (na borda) a preto puro (no centro), sem luz, sem reflexos e sem nevoeiro: dá a ideia de profundidade */
-  const CAP_BROWN = [0.0008, 0.0022, 0.0055], CAP_LEVELS = [1, 0.8, 0.6, 0.4, 0.2, 0.06];
+  const CAP_BROWN = [0, 0, 0.0008], CAP_LEVELS = [1, 0.8, 0.6, 0.4, 0.2, 0.06];
   [0, M].forEach(m => {
     const ring = []; let cx0 = 0, cy0 = 0, cz0 = 0;
     for (let j = 0; j < N; j++) { const k = (m * (N + 1) + j) * 3; ring.push([pos[k], pos[k + 1], pos[k + 2]]); cx0 += pos[k]; cy0 += pos[k + 1]; cz0 += pos[k + 2]; }
@@ -595,7 +586,7 @@ function buildSection(i){
   const rm = getRockMat(seed + 100);
   function cone(x, y, z, r, h, up){ const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 8, 3), rm); const p = c.geometry.attributes.position, cl = new Float32Array(p.count * 3).fill(0.62); c.geometry.setAttribute('color', new THREE.BufferAttribute(cl, 3));
     for (let k = 0; k < p.count; k++) { const w = 1 + 0.25 * (n3(p.getX(k) * 9 + x, p.getY(k) * 9, p.getZ(k) * 9) - 0.5); p.setX(k, p.getX(k) * w); p.setZ(k, p.getZ(k) * w); }
-    c.position.set(x, y + (up ? h / 2 - 0.05 : -h / 2 + 0.05), z); if (!up) c.rotation.x = Math.PI; cave.add(c); addOutline(c, 0); }
+    c.position.set(x, y + (up ? h / 2 - 0.05 : -h / 2 + 0.05), z); if (!up) c.rotation.x = Math.PI; cave.add(c); }
   let rs = seed * 9301 + 49297; const rnd = () => { rs = (rs * 9301 + 49297) % 233280; return rs / 233280; };
   for (let k = 0; k < 26; k++) {               // estalactites
     const z = sec.zMin + 1.5 + rnd() * (S.len - 3), xt = cX(z) + (rnd() * 2 - 1) * 0.6 * Af(z); let best = null, bd = 1e9;
@@ -609,7 +600,7 @@ function buildSection(i){
   for (let k = 0; k < 16; k++) {               // pedras pequenas
     const z = sec.zMin + 1 + rnd() * (S.len - 2), x = cX(z) + (rnd() * 2 - 1) * sec.halfW(z) * 1.1, r = 0.06 + rnd() * 0.16, ic = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), rm), p = ic.geometry.attributes.position;
     for (let q = 0; q < p.count; q++) { const s = 1 + 0.35 * (n3(p.getX(q) * 6 + k, p.getY(q) * 6, p.getZ(q) * 6) - 0.5); p.setXYZ(q, p.getX(q) * s, p.getY(q) * s * 0.7, p.getZ(q) * s); }
-    ic.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(0.6), 3)); ic.geometry.computeVertexNormals(); ic.position.set(x, r * 0.35, z); cave.add(ic); addOutline(ic, 0);
+    ic.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(0.6), 3)); ic.geometry.computeVertexNormals(); ic.position.set(x, r * 0.35, z); cave.add(ic);
   }
   /* tube recebe sombras (a do animal na parede/chão) */
   tube.receiveShadow = true;
@@ -630,7 +621,7 @@ function buildSection(i){
       const ax = cX(az) + side * sec.halfW(az) * 0.4, rg = new THREE.IcosahedronGeometry(0.55, 3), rp = rg.attributes.position;
       for (let q = 0; q < rp.count; q++) { const x = rp.getX(q), y = rp.getY(q), z = rp.getZ(q), k = 1 + 0.3 * (n3(x * 3 + i * 5, y * 3, z * 3 + seed) - 0.5); rp.setXYZ(q, x * 1.25 * k, y * 0.75 * k, z * k); }
       rg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(rp.count * 3).fill(0.66), 3)); rg.computeVertexNormals();
-      const rm2 = new THREE.Mesh(rg, rm); rm2.position.set(ax, 0.12, az); rm2.receiveShadow = true; cave.add(rm2); addOutline(rm2, 0); rm2.updateMatrixWorld(true); colliders.push({x: ax, z: az, r: 0.7});
+      const rm2 = new THREE.Mesh(rg, rm); rm2.position.set(ax, 0.12, az); rm2.receiveShadow = true; cave.add(rm2); rm2.updateMatrixWorld(true); colliders.push({x: ax, z: az, r: 0.7});
       surf = [rm2]; hit = castSurf(surf, new V3(ax, 2, az), new V3(0, -1, 0), 3);
     }
     if (!hit) hit = {p: new V3(cX(az), 0.02, az), n: new V3(0, 1, 0)};
@@ -999,7 +990,7 @@ function resetInspectorPose(){
 function setLights(m){
   setLook(m === 'inspect');
   if (m === 'inspect') { hemi.intensity = 1.1; lamp.intensity = 0; zoneLight.intensity = 0; portalLight.intensity = 0; key.intensity = NOENV ? 2.4 : 1.1; rim.intensity = NOENV ? 1.2 : 0.6; inspLight.intensity = 8; scene.fog.density = 0.03; setEnvLevel(1); }
-  else { hemi.intensity = HEMI_CAVE; lamp.intensity = 30; zoneLight.intensity = ZONE_I; key.intensity = 0; rim.intensity = 0; inspLight.intensity = 0; scene.fog.density = 0.13; setEnvLevel(0.4); }
+  else { hemi.intensity = HEMI_CAVE; lamp.intensity = 36; zoneLight.intensity = ZONE_I; key.intensity = 0; rim.intensity = 0; inspLight.intensity = 0; scene.fog.density = 0.13; setEnvLevel(0.4); }
 }
 function enterInspector(){
   fadeTo(1, () => {
@@ -1139,7 +1130,7 @@ renderer.setAnimationLoop(() => {
   layoutFlat(); tuiUpdate();
   lampBody.visible = mode !== 'inspect';                          // a lanterna não aparece no inspetor
   /* lanterna: na mão esquerda (ou à frente da câmara no computador) */
-  { const src = (handL && xr) ? handL : camera; src.updateWorldMatrix(true, false); lamp.position.setFromMatrixPosition(src.matrixWorld); if (src === camera && !TOUCH) lamp.position.add(_w.set(-0.28, -0.15, 0).transformDirection(src.matrixWorld).multiplyScalar(0.32)); _v.set(0, 0, -1).transformDirection(src.matrixWorld); lamp.target.position.copy(lamp.position).addScaledVector(_v, 5); lamp.target.updateMatrixWorld(); outlineU.lp.value.copy(lamp.position); outlineU.ld.value.copy(_v); outlineU.base.value = mode === 'cave' ? OUTLINE_BASE : 0.0; }
+  { const src = (handL && xr) ? handL : camera; src.updateWorldMatrix(true, false); lamp.position.setFromMatrixPosition(src.matrixWorld); if (src === camera && !TOUCH) lamp.position.add(_w.set(-0.28, -0.15, 0).transformDirection(src.matrixWorld).multiplyScalar(0.32)); _v.set(0, 0, -1).transformDirection(src.matrixWorld); lamp.target.position.copy(lamp.position).addScaledVector(_v, 5); lamp.target.updateMatrixWorld(); }
   vignette.material.opacity = Math.min(1, moveAmt * 0.85 + turnFlash * 0.5);
   /* raios dos comandos só quando há um painel para apontar; hover */
   { const p = activePanel(); let hov = null;
