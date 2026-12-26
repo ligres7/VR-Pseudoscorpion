@@ -504,6 +504,7 @@ function loadModel(idx = 0, tried = []){
     try {
       setLoad(65); await new Promise(r => setTimeout(r, 60));
       const obj = new FBXLoader().parse(buf, url.replace(/[^/]*$/, '')); obj.rotation.y = ORIENT_Y * DEG;
+      obj.traverse(o => { if (o.isLight) o.userData.fbxLight = true; });      // o FBX traz luzes (direcionais, fixas) que iluminavam a gruta toda; ficam desligadas na gruta e só valem no inspetor
       const meshes = []; obj.traverse(m => { if (m.isMesh) meshes.push(m); }); const legs = [];
       for (let i = 0; i < meshes.length; i++) {
         const m = meshes[i]; if (m.isSkinnedMesh) m.frustumCulled = false;
@@ -526,7 +527,7 @@ function loadModel(idx = 0, tried = []){
         if (baseClip && acts) { mx = new THREE.AnimationMixer(m.children[0]); const cl = (acts.wloop || acts.loop).getClip(), ac = mx.clipAction(cl); ac.timeScale = acts.wloop ? ANIM_WALK_SPEED : 1; ac.time = Math.random() * cl.duration; ac.play(); }
         animals.push(mkAnimal(w, mx));
       }
-      setLook(false); ready = true; setLoad(100); buildSection(0); syncAnim(); prewarmLens(); showReady();
+      setLook(false); fbxLights(false); ready = true; setLoad(100); buildSection(0); syncAnim(); prewarmLens(); showReady();
     } catch (e) { console.error(e); loadError('Não foi possível preparar o modelo 3D', 'Recarregue a página ou tente noutro browser.'); }
   }, xhr => { if (xhr && xhr.loaded) setLoad(xhr.total ? 60 * Math.min(1, xhr.loaded / xhr.total) : Math.min(55, xhr.loaded / 1048576 * 8), 'A carregar modelo…'); },
   err => {
@@ -545,9 +546,11 @@ const caveItems = [];
 function rockMaterial(seed, repU, repV){
   const t = rockTextures(seed); t.map.repeat.set(repU, repV); t.bump.repeat.set(repU, repV);
   if (Q.has('bump')) return new THREE.MeshStandardMaterial({map: t.map, bumpMap: t.bump, bumpScale: 1.4, vertexColors: true, color: new THREE.Color(0.26, 0.42, 1.25), roughness: 0.92, metalness: 0, envMapIntensity: 0, side: THREE.DoubleSide});
-  return new THREE.MeshLambertMaterial({map: t.map, vertexColors: true, color: new THREE.Color(0.26, 0.42, 1.25), side: THREE.DoubleSide});   // sem relevo/brilho: mais leve e igual em qualquer placa gráfica
+  return new THREE.MeshLambertMaterial({map: t.map, vertexColors: true, color: new THREE.Color(0.26, 0.42, 1.25), side: THREE.DoubleSide, reflectivity: 0});   // sem relevo/brilho: mais leve e igual em qualquer placa gráfica
 }
 const rockMats = {}; let propMat = null;
+/* a mesma textura em todas as estalactites tinha manchas escuras grandes sempre do mesmo lado; repete-se mais vezes e desloca-se ao acaso em cada peça */
+function retileUV(geo, k){ const uv = geo.attributes.uv; if (!uv) return geo; const ou = Math.random() * 10, ov = Math.random() * 10; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * k + ou, uv.getY(i) * k + ov); uv.needsUpdate = true; return geo; }
 function getRockMat(seed){ return rockMats[seed] || (rockMats[seed] = rockMaterial(seed, 1, 1)); }
 function disposeGroup(g){ g.traverse(o => { if (o.geometry) o.geometry.dispose(); }); while (g.children.length) g.remove(g.children[0]); }
 
@@ -591,10 +594,10 @@ function buildSection(i){
   /* chão com uma textura a mais (o mesmo material já cobre) — estalactites e estalagmites */
   /* estalactites, estalagmites e pedras: textura de rocha, só iluminada pela lanterna, com luz "envolvente" (o lado oposto à lanterna não fica preto de um corte só) */
   const rm = propMat || (propMat = (() => {
-    const t = rockTextures(seed + 100), m = new THREE.MeshLambertMaterial({map: t.map, vertexColors: true, color: new THREE.Color(0.36, 0.58, 1.7), side: THREE.DoubleSide});
+    const t = rockTextures(seed + 100), m = new THREE.MeshLambertMaterial({map: t.map, vertexColors: true, color: new THREE.Color(0.36, 0.58, 1.7), side: THREE.DoubleSide, reflectivity: 0});      // reflectivity 0: o Lambert não reflete o ambiente da cena (que dava um brilho fixo, independente da lanterna)
     m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <lights_lambert_pars_fragment>', THREE.ShaderChunk.lights_lambert_pars_fragment.replace('float dotNL = saturate( dot( geometryNormal, directLight.direction ) );', 'float dotNL = pow( saturate( dot( geometryNormal, directLight.direction ) * 0.5 + 0.5 ), 0.75 );')); };
     m.customProgramCacheKey = () => 'prop-wrap'; return m; })());
-  function cone(x, y, z, r, h, up){ const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 8, 3), rm); const p = c.geometry.attributes.position, cl = new Float32Array(p.count * 3).fill(0.62); c.geometry.setAttribute('color', new THREE.BufferAttribute(cl, 3));
+  function cone(x, y, z, r, h, up){ const c = new THREE.Mesh(retileUV(new THREE.ConeGeometry(r, h, 8, 3), 4), rm); const p = c.geometry.attributes.position, cl = new Float32Array(p.count * 3).fill(0.62); c.geometry.setAttribute('color', new THREE.BufferAttribute(cl, 3));
     for (let k = 0; k < p.count; k++) { const w = 1 + 0.25 * (n3(p.getX(k) * 9 + x, p.getY(k) * 9, p.getZ(k) * 9) - 0.5); p.setX(k, p.getX(k) * w); p.setZ(k, p.getZ(k) * w); }
     c.geometry.computeVertexNormals();
     c.position.set(x, y + (up ? h / 2 - 0.05 : -h / 2 + 0.05), z); if (!up) c.rotation.x = Math.PI; cave.add(c); }
@@ -609,7 +612,7 @@ function buildSection(i){
     cone(x, 0, z, r, h, true); colliders.push({x, z, r: r + 0.05});
   }
   for (let k = 0; k < 16; k++) {               // pedras pequenas
-    const z = sec.zMin + 1 + rnd() * (S.len - 2), x = cX(z) + (rnd() * 2 - 1) * sec.halfW(z) * 1.1, r = 0.06 + rnd() * 0.16, ic = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), rm), p = ic.geometry.attributes.position;
+    const z = sec.zMin + 1 + rnd() * (S.len - 2), x = cX(z) + (rnd() * 2 - 1) * sec.halfW(z) * 1.1, r = 0.06 + rnd() * 0.16, ic = new THREE.Mesh(retileUV(new THREE.IcosahedronGeometry(r, 1), 3), rm), p = ic.geometry.attributes.position;
     for (let q = 0; q < p.count; q++) { const s = 1 + 0.35 * (n3(p.getX(q) * 6 + k, p.getY(q) * 6, p.getZ(q) * 6) - 0.5); p.setXYZ(q, p.getX(q) * s, p.getY(q) * s * 0.7, p.getZ(q) * s); }
     ic.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(0.6), 3)); ic.geometry.computeVertexNormals(); ic.position.set(x, r * 0.35, z); cave.add(ic);
   }
@@ -629,7 +632,7 @@ function buildSection(i){
     }
     else if (type === 'floor') hit = castSurf(surf, new V3(cX(az) + side * sec.halfW(az) * 0.3, 0.9, az), new V3(0, -1, 0), 3);
     else {
-      const ax = cX(az) + side * sec.halfW(az) * 0.4, rg = new THREE.IcosahedronGeometry(0.55, 3), rp = rg.attributes.position;
+      const ax = cX(az) + side * sec.halfW(az) * 0.4, rg = retileUV(new THREE.IcosahedronGeometry(0.55, 3), 3), rp = rg.attributes.position;
       for (let q = 0; q < rp.count; q++) { const x = rp.getX(q), y = rp.getY(q), z = rp.getZ(q), k = 1 + 0.3 * (n3(x * 3 + i * 5, y * 3, z * 3 + seed) - 0.5); rp.setXYZ(q, x * 1.25 * k, y * 0.75 * k, z * k); }
       rg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(rp.count * 3).fill(0.66), 3)); rg.computeVertexNormals();
       const rm2 = new THREE.Mesh(rg, rm); rm2.position.set(ax, 0.12, az); rm2.receiveShadow = true; cave.add(rm2); rm2.updateMatrixWorld(true); colliders.push({x: ax, z: az, r: 0.7});
@@ -1003,8 +1006,9 @@ function resetInspectorPose(){
   if (TOUCH) { const vw = 2 * INSP_DIST * Math.tan(camera.fov * DEG / 2) * camera.aspect; pivot.position.set(headP.x - 0.23 * vw, headP.y - 0.02, headP.z - INSP_DIST); }     // telemóvel: o modelo fica na metade esquerda do ecrã, o painel na direita
   else { pivot.position.set(headP.x, headP.y - INSP_DROP, headP.z - INSP_DIST); inspPanel.mesh.position.set(headP.x + 0.7, headP.y - 0.3, headP.z - 0.7); }
 }
+function fbxLights(on){ scene.traverse(o => { if (o.isLight && o.userData.fbxLight) o.visible = on; }); }
 function setLights(m){
-  setLook(m === 'inspect');
+  setLook(m === 'inspect'); fbxLights(m === 'inspect');
   if (m === 'inspect') { hemi.intensity = 1.1; lamp.intensity = 0; zoneLight.intensity = 0; portalLight.intensity = 0; key.intensity = NOENV ? 2.4 : 1.1; rim.intensity = NOENV ? 1.2 : 0.6; inspLight.intensity = 8; scene.fog.density = 0.03; setEnvLevel(1); }
   else { hemi.intensity = HEMI_CAVE; lamp.intensity = LAMP_I; zoneLight.intensity = ZONE_I; key.intensity = 0; rim.intensity = 0; inspLight.intensity = 0; scene.fog.density = 0.13; setEnvLevel(0.4); }
 }
