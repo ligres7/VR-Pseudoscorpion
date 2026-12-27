@@ -78,14 +78,18 @@ canvas{touch-action:none}
 <script type="module">
 import * as THREE from 'three';
 import {FBXLoader} from 'three/addons/loaders/FBXLoader.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {VRButton} from 'three/addons/webxr/VRButton.js';
 import {toCreasedNormals} from 'three/addons/utils/BufferGeometryUtils.js';
 import {clone as skClone} from 'three/addons/utils/SkeletonUtils.js';
 
 /* ======================= CONFIGURAÇÃO ======================= */
-const MODEL_CANDIDATES = ['./model/pseudoscorpion1.fbx', './pseudoscorpion1.fbx', './Model/pseudoscorpion1.fbx', './models/pseudoscorpion1.fbx', '../model/pseudoscorpion1.fbx'];
-const ORIENT_Y = 180, MODEL_SIZE = 0.7;
+const GLB_CANDIDATES = ['./model/pseudoscorpion.glb', './pseudoscorpion.glb', './Model/pseudoscorpion.glb', './models/pseudoscorpion.glb', '../model/pseudoscorpion.glb'];
+const MODEL_CANDIDATES = (new URLSearchParams(location.search).has('fbx') ? [] : GLB_CANDIDATES).concat(['./model/pseudoscorpion1.fbx', './pseudoscorpion1.fbx', './Model/pseudoscorpion1.fbx', './models/pseudoscorpion1.fbx', '../model/pseudoscorpion1.fbx']);
+let GLB_MODE = false;      // no .glb as patas usam transparência simples sem passo de profundidade (deixa ver o corpo através delas)
+let JUMP_INSP = new URLSearchParams(location.search).has('inspector');
+const ORIENT_Y = 180, MODEL_SIZE = 0.7, ORIENT_GLB = 0;      // ORIENT_GLB: rotação extra (graus) só para o .glb, se vier virado para outro lado
 
 /* animal na gruta */
 const ANIMAL_SIZE = 0.05;        // metros. O real mede ~0,002 m; aqui está ampliado para o protótipo (a lupa mostra o resto)
@@ -114,9 +118,9 @@ const LEG_RED = '#802813', LEG_ORANGE = '#d68c3f', LEG_INNER = '#9f2813';
 const ROUGHNESS = 0.32, CLEARCOAT = 0.2, CLEARCOAT_ROUGHNESS = 0.22, ENV_INTENSITY = 0.9, DIFFUSE = 0.86;
 const BODY_CONTRAST = 1.2, FANG_CONTRAST = 1.7, FANG_DARKEN = 0.8, FANG_MATCH = /fang|presa|chel|quel/i;
 const SMOOTH_ANGLE = 110;
-const LEG_GLASS_ROUGHNESS = 0.32, LEG_GLASS_CLEARCOAT = 0.2, LEG_OPACITY = 0.8;
+const LEG_GLASS_ROUGHNESS = 0.5, LEG_GLASS_CLEARCOAT = 0.1, LEG_OPACITY = 0.8;
 const URLQ = new URLSearchParams(location.search);
-const LEG_OPACITY_INSP = URLQ.has('legop') ? Math.max(0.05, Math.min(1, parseFloat(URLQ.get('legop')) || 0.8)) : 0.8, LEG_PRE_INSP = !URLQ.has('nolegpre');      // iguais ao inspetor original (vr.html): opacidade 0.8 e vidro limpo. Para experimentar: ?legop=0.6 ou ?nolegpre (vê-se através das patas, mas também os buracos interiores)
+const LEG_OPACITY_INSP = URLQ.has('legop') ? Math.max(0.05, Math.min(1, parseFloat(URLQ.get('legop')) || 0.95)) : 0.95, LEG_PRE_INSP = !URLQ.has('nolegpre');      // iguais ao inspetor original (vr.html): opacidade 0.8 e vidro limpo. Para experimentar: ?legop=0.6 ou ?nolegpre (vê-se através das patas, mas também os buracos interiores)
 const LEG_SPREAD = 0.98, LEG_INNER_STRENGTH = 0.72, LEG_INNER_REACH = 0.4;
 const PINCER_RED = '#7a320a', PINCER_SPREAD = 1.5, PINCER_MATCH = /pedipalp|pincher|claw/i;
 const RENDER_SCALE = 1.4;
@@ -444,6 +448,8 @@ function isPincer(m){
   let best = -1, bc = 0; cnt.forEach((c, b) => { if (c > bc) { bc = c; best = b; } });
   const bone = m.skeleton.bones[best]; return !!(bone && PINCER_MATCH.test(bone.name));
 }
+/* toCreasedNormals junta vértices a ~0,01 unidades: no .glb (geometria ~100× mais pequena, em metros) tudo colapsava e as normais ficavam facetadas → escala temporariamente */
+function creased(g, ang){ g.computeBoundingBox(); const d = g.boundingBox.getSize(new THREE.Vector3()), k = d.length() < 20 ? 100 : 1; if (k === 1) return toCreasedNormals(g, ang); const t = g.clone(); t.scale(k, k, k); const r = toCreasedNormals(t, ang); r.scale(1 / k, 1 / k, 1 / k); r.computeBoundingBox(); r.computeBoundingSphere(); return r; }
 function bodyMaterial(map, m){
   const mat = new THREE.MeshPhysicalMaterial({map, color: new THREE.Color().setScalar(DIFFUSE), roughness: ROUGHNESS, metalness: 0, envMapIntensity: ENV_INTENSITY, specularIntensity: 0.6, clearcoat: CLEARCOAT, clearcoatRoughness: CLEARCOAT_ROUGHNESS, side: THREE.DoubleSide});
   const isFang = FANG_MATCH.test(m.name + ' ' + (m.parent ? m.parent.name : '')), con = isFang ? FANG_CONTRAST : BODY_CONTRAST, dk = isFang ? FANG_DARKEN : 1;
@@ -467,7 +473,7 @@ function legMaterial(){
 const DEPTH_MAT = new THREE.MeshBasicMaterial({colorWrite: false, side: THREE.DoubleSide});
 function addDepthPre(m){
   let pre; if (m.isSkinnedMesh) { pre = new THREE.SkinnedMesh(m.geometry, DEPTH_MAT); pre.bind(m.skeleton, m.bindMatrix); pre.bindMode = m.bindMode; } else pre = new THREE.Mesh(m.geometry, DEPTH_MAT);
-  pre.frustumCulled = false; pre.renderOrder = -1; pre.position.copy(m.position); pre.quaternion.copy(m.quaternion); pre.scale.copy(m.scale); m.parent.add(pre);
+  pre.frustumCulled = false; pre.renderOrder = 1; pre.position.copy(m.position); pre.quaternion.copy(m.quaternion); pre.scale.copy(m.scale); m.parent.add(pre);
 }
 function colorLegs(meshes){
   const red = new THREE.Color(LEG_RED), orange = new THREE.Color(LEG_ORANGE), inner = new THREE.Color(LEG_INNER), c = new THREE.Color(), v = new THREE.Vector3();
@@ -503,21 +509,29 @@ function loadModel(idx = 0, tried = []){
   fl.load(url, async buf => {
     try {
       setLoad(65); await new Promise(r => setTimeout(r, 60));
-      const obj = new FBXLoader().parse(buf, url.replace(/[^/]*$/, '')); obj.rotation.y = ORIENT_Y * DEG;
+      const isGLB = /\.glb$/i.test(url);
+      let obj;
+      if (isGLB) { const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf, url.replace(/[^/]*$/, ''), res, rej)); obj = gltf.scene; obj.animations = gltf.animations; obj.rotation.y = (ORIENT_Y + ORIENT_GLB) * DEG; }
+      else { obj = new FBXLoader().parse(buf, url.replace(/[^/]*$/, '')); obj.rotation.y = ORIENT_Y * DEG; }
       obj.traverse(o => { if (o.isLight) o.userData.fbxLight = true; });      // o FBX traz luzes (direcionais, fixas) que iluminavam a gruta toda; ficam desligadas na gruta e só valem no inspetor
+      GLB_MODE = isGLB;
+      if (isGLB) {      /* o .glb não traz as luzes que o FBX trazia (e que, sem querer, davam ao inspetor o brilho/vidro de que gostas): recria-as só para o inspetor, com as mesmas direções e intensidades */
+        [[[1, 0, 0.02], 6.37], [[0.2, 0.15, -0.97], 12.74]].forEach(([d, I]) => { const L = new THREE.DirectionalLight(0xffffff, I); L.position.set(d[0] * 10, d[1] * 10, d[2] * 10); L.userData.fbxLight = true; scene.add(L); });
+      }
       const meshes = []; obj.traverse(m => { if (m.isMesh) meshes.push(m); }); const legs = [];
       for (let i = 0; i < meshes.length; i++) {
         const m = meshes[i]; if (m.isSkinnedMesh) m.frustumCulled = false;
         const old = Array.isArray(m.material) ? m.material : [m.material], map = old.map(o => o && o.map).find(Boolean);
-        if (SMOOTH_ANGLE > 0) { try { m.geometry = toCreasedNormals(m.geometry, SMOOTH_ANGLE * DEG); } catch (e) { if (!m.geometry.attributes.normal) m.geometry.computeVertexNormals(); } }
+        if (SMOOTH_ANGLE > 0) { try { m.geometry = creased(m.geometry, SMOOTH_ANGLE * DEG); } catch (e) { if (!m.geometry.attributes.normal) m.geometry.computeVertexNormals(); } }
         if (map) { map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = renderer.capabilities.getMaxAnisotropy(); m.material = bodyMaterial(map, m); } else legs.push(m);
         if (i % 4 === 3) { setLoad(70 + 20 * (i + 1) / meshes.length); await new Promise(r => setTimeout(r, 0)); }
       }
       meshes.forEach(m => { m.castShadow = true; });      // o animal projeta sombra na rocha
       /* as cores das patas dependem da posição no mundo: calcula-as com o modelo na mesma posição que no vr.html */
       const tmp = new THREE.Group(); tmp.position.set(0, 1.55, -0.65); scene.add(tmp); tmp.add(modelGroup); modelGroup.add(obj);
+      if (isGLB) { tmp.updateMatrixWorld(true); obj.traverse(o => { if (o.isSkinnedMesh) o.skeleton.update(); }); }      // o Box3 do SkinnedMesh usa os ossos: têm de estar atualizados (senão o .glb sai com a escala errada)
       const box0 = new THREE.Box3().setFromObject(obj), sz = box0.getSize(new THREE.Vector3()), ctr = box0.getCenter(new THREE.Vector3());
-      obj.position.sub(ctr); const sc = MODEL_SIZE / Math.max(sz.x, sz.y, sz.z); modelGroup.scale.setScalar(sc); modelH = sz.y * sc;
+      if (isGLB) ctr.sub(tmp.position); obj.position.sub(ctr); const sc = MODEL_SIZE / Math.max(sz.x, sz.y, sz.z); modelGroup.scale.setScalar(sc); modelH = sz.y * sc;
       tmp.updateMatrixWorld(true); if (legs.length >= 8) colorLegs(legs);
       setupAnim(obj); scene.remove(tmp); walker.add(modelGroup);
       animals.length = 0; animals.push(mkAnimal(walker, null));          // o original usa o misturador global (também serve o inspetor)
@@ -528,7 +542,7 @@ function loadModel(idx = 0, tried = []){
         animals.push(mkAnimal(w, mx));
       }
       setLook(false); fbxLights(false); ready = true; setLoad(100); buildSection(0); syncAnim(); prewarmLens(); showReady();
-    } catch (e) { console.error(e); loadError('Não foi possível preparar o modelo 3D', 'Recarregue a página ou tente noutro browser.'); }
+    } catch (e) { console.error(e); if (/\.glb$/i.test(url) && idx + 1 < MODEL_CANDIDATES.length) { console.warn('GLB falhou, a tentar o FBX'); return loadModel(idx + 1, tried); } loadError('Não foi possível preparar o modelo 3D', 'Recarregue a página ou tente noutro browser.'); }
   }, xhr => { if (xhr && xhr.loaded) setLoad(xhr.total ? 60 * Math.min(1, xhr.loaded / xhr.total) : Math.min(55, xhr.loaded / 1048576 * 8), 'A carregar modelo…'); },
   err => {
     tried.push(new URL(url, location.href).href + ' — ' + ((err && err.message) || 'erro'));
@@ -1134,6 +1148,7 @@ renderer.setAnimationLoop(() => {
   const xr = renderer.xr.isPresenting;
   if (!xr) { rig.rotation.y = viewYaw; camera.rotation.set(viewPitch, 0, 0, 'YXZ'); }
   const [lx, ly, rx, ry] = readSticks();
+  if (JUMP_INSP && ready && (touchStarted || renderer.xr.isPresenting)) { JUMP_INSP = false; enterInspector(); }      // ?inspector: salta direto para o inspetor
   if (mixer) mixer.update(dt);
   if (mode !== 'inspect') animals.forEach(a => { if (a.mixer) a.mixer.update(dt); });
   if (fade.v !== fade.to) { const s = dt / 0.3; fade.v = fade.to > fade.v ? Math.min(fade.to, fade.v + s) : Math.max(fade.to, fade.v - s); fadeMesh.material.opacity = fade.v; if (fade.v === fade.to && fade.cb) { const cb = fade.cb; fade.cb = null; cb(); } }
@@ -1174,7 +1189,7 @@ addEventListener('resize', onResize);
 setLoad(2); loadModel(); loadAudioFiles(); loadLensArt(); if (TOUCH) onResize();
 
 /* ajuda para testes automáticos */
-window.__g = {steps: () => stepCount, audioDbg: () => AU ? ({buf: Object.keys(AU.buf), music: !!AU.music, hold: !!foundHold}) : null, THREE, scene, camera, rig, renderer, bgMat, zoneLight, lamp, lensCam, rt, walker, pivot, cave, insp, controllers,
+window.__g = {enterInspector: () => enterInspector(), steps: () => stepCount, audioDbg: () => AU ? ({buf: Object.keys(AU.buf), music: !!AU.music, hold: !!foundHold}) : null, THREE, scene, camera, rig, renderer, bgMat, zoneLight, lamp, lensCam, rt, walker, pivot, cave, insp, controllers,
   get mode(){ return mode; }, get focusP(){ return focusP; }, get focusing(){ return focusing; }, get sec(){ return sec; }, get animals(){ return animals; }, get markers(){ return markers; }, get found(){ return foundCount; }, hud, get animalPos(){ return animals[0] && animals[0].pos; }, get animMode(){ return animMode; },
   get done(){ return allFound(); }, get sectionDone(){ return sectionDone; }, get portal(){ return portal; }, get lensPos(){ return lensPosS; },
   tp(x, z, yawDeg, pitchDeg){ rig.position.set(x, 0, z); viewYaw = yawDeg * DEG; viewPitch = pitchDeg * DEG; },
